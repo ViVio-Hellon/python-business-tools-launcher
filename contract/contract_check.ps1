@@ -167,8 +167,10 @@ function Get-ListeningPorts([int]$ProcessId) {
     # 待ち受けているポート。調べられなければ $null (Linux の PowerShell など)
     try { Import-Module NetTCPIP -ErrorAction Stop } catch {}
     if (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue) {
-        return @(Get-NetTCPConnection -State Listen -OwningProcess $ProcessId -ErrorAction SilentlyContinue |
-                 ForEach-Object { $_.LocalPort })
+        # 「, 」で返す: 空の配列をそのまま返すと PowerShell は $null にしてしまい、
+        # 「待ち受けていない」が「調べられない」に見える
+        return ,@(Get-NetTCPConnection -State Listen -OwningProcess $ProcessId -ErrorAction SilentlyContinue |
+                  ForEach-Object { $_.LocalPort })
     }
     # Get-NetTCPConnection が使えない Windows でも、netstat はある
     $onWindows = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
@@ -180,7 +182,7 @@ function Get-ListeningPorts([int]$ProcessId) {
             [void]$ports.Add(($cols[1] -split ':')[-1])
         }
     }
-    return @($ports)
+    return ,@($ports)
 }
 
 function Get-Health([string]$Url) {
