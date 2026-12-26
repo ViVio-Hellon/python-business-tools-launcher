@@ -1,0 +1,61 @@
+# 連携契約 v1 の契約確認スクリプトを、Windows PowerShell 5.1 で試験用の偽ツールに対して動かす
+# (docs/連携契約_v1.md §9)。偽ツールは Python で書いてあるので、Python だけ入れる。
+name: contract-check
+
+on:
+  push:
+    paths:
+      - "contract/**"
+      - "docs/連携契約_v1.md"
+      - ".github/workflows/contract-check.yml"
+  pull_request:
+    paths:
+      - "contract/**"
+  workflow_dispatch:
+
+jobs:
+  windows-powershell-5:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: PowerShell の版 (5.1 であること)
+        run: |
+          $PSVersionTable.PSVersion.ToString()
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw "Windows PowerShell 5.1 ではありません" }
+
+      - name: 契約どおりの偽ツールは合格する
+        run: |
+          $env:FAKE_TOOL_STATE_DIR = Join-Path $env:RUNNER_TEMP 'fake_ok'
+          $python = (Get-Command python).Source
+          powershell -NoProfile -ExecutionPolicy Bypass -Command "& .\contract\contract_check.ps1 -Exe '$python' -ExeArgs @('contract\fakes\fake_tool.py','--behavior','ok') -AppId fake.contract-tool -ReadyTimeoutSec 20; exit `$LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { throw "不合格がありました (終了コード $LASTEXITCODE)" }
+
+      - name: 応答なし・途中で落ちる偽ツールは不合格になる
+        run: |
+          $python = (Get-Command python).Source
+          foreach ($behavior in @('silent', 'crash')) {
+            $env:FAKE_TOOL_STATE_DIR = Join-Path $env:RUNNER_TEMP "fake_$behavior"
+            powershell -NoProfile -ExecutionPolicy Bypass -Command "& .\contract\contract_check.ps1 -Exe '$python' -ExeArgs @('contract\fakes\fake_tool.py','--behavior','$behavior') -AppId fake.contract-tool -Modes browser -ReadyTimeoutSec 8; exit `$LASTEXITCODE"
+            if ($LASTEXITCODE -ne 1) { throw "$behavior を見逃しました (終了コード $LASTEXITCODE)" }
+            Write-Host "$behavior は不合格になった (期待どおり)"
+          }
+
+      - name: 偽ツールの試験 (Windows)
+        run: |
+          python -m unittest -v tests.test_contract_fakes
+          if ($LASTEXITCODE -ne 0) { throw "失敗しました" }
+
+      - name: 偽ツールが残っていない
+        if: always()
+        run: |
+          $left = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*fake_tool.py*' })
+          if ($left.Count -gt 0) { $left | Format-Table ProcessId, CommandLine -AutoSize; throw "偽ツールが残っています" }

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   連携契約 v1 の契約確認スクリプト (docs/連携契約_v1.md §9)
 
@@ -23,9 +23,8 @@
 .PARAMETER Modes
   確かめるモード (desktop, browser)。片方しか持たないツールは片方だけ渡す。
 
-.PARAMETER BusyExe / BusyExeArgs
-  「処理中」の状態で起動するコマンド (契約には処理中にする方法が無いので、ツールごとに渡す)。
-  渡さなければ「処理中の --stop が3」「--force」は「確かめていない」になる。
+  「処理中の --stop が3」「--force」は、環境変数 LAUNCHER_CONTRACT_TEST_BUSY=1 と
+  --launcher-protocol 1 を付けて起動し、処理中にして確かめる (連携契約 v1 §9)。
 
 .PARAMETER ReadyTimeoutSec
   ready を待つ秒数。
@@ -42,8 +41,6 @@ param(
     [string[]]$ExeArgs = @(),
     [Parameter(Mandatory = $true)][string]$AppId,
     [string[]]$Modes = @('desktop', 'browser'),
-    [string]$BusyExe = '',
-    [string[]]$BusyExeArgs = @(),
     [int]$ReadyTimeoutSec = 60,
     [int]$StatusTimeoutSec = 10,
     [int]$StopTimeoutSec = 60
@@ -74,7 +71,7 @@ function Join-Args([string[]]$Items) {
     return ($parts -join ' ')
 }
 
-function New-StartInfo([string]$File, [string[]]$Arguments) {
+function New-StartInfo([string]$File, [string[]]$Arguments, [hashtable]$Environment = @{}) {
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = $File
     $info.Arguments = Join-Args $Arguments
@@ -85,12 +82,15 @@ function New-StartInfo([string]$File, [string[]]$Arguments) {
     $info.RedirectStandardInput = $true
     $info.StandardOutputEncoding = $Utf8
     $info.StandardErrorEncoding = $Utf8
+    # 試験用の処理中の印は、指定したときだけ子に渡す (前の試しから引き継がない)
+    if ($info.EnvironmentVariables.ContainsKey('LAUNCHER_CONTRACT_TEST_BUSY')) { $info.EnvironmentVariables.Remove('LAUNCHER_CONTRACT_TEST_BUSY') }
+    foreach ($key in $Environment.Keys) { $info.EnvironmentVariables[$key] = [string]$Environment[$key] }
     return $info
 }
 
-function Start-Tool([string[]]$ToolArgs, [string]$File = $Exe, [string[]]$Prefix = $ExeArgs) {
+function Start-Tool([string[]]$ToolArgs, [hashtable]$Environment = @{}) {
     $process = New-Object System.Diagnostics.Process
-    $process.StartInfo = New-StartInfo $File ($Prefix + $ToolArgs)
+    $process.StartInfo = New-StartInfo $Exe ($ExeArgs + $ToolArgs) $Environment
     [void]$process.Start()
     $process.StandardInput.Close()
     # 標準エラーは読み捨て続ける (溜まるとツールが固まる: 契約 §3)
@@ -326,15 +326,16 @@ function Test-Mode([string]$Mode) {
 }
 
 function Test-Busy {
-    if (-not $BusyExe) {
-        Add-Result '処理中の --stop が3' SKIP '処理中にする起動方法 (-BusyExe) が渡されていない'
-        Add-Result '--force' SKIP '同上'
-        return
-    }
-    $tool = Start-Tool @('--launcher-protocol', '1') $BusyExe $BusyExeArgs
+    # 試験のときだけ処理中にする方法 (連携契約 v1 §9)
+    $tool = Start-Tool @('--launcher-protocol', '1') @{ LAUNCHER_CONTRACT_TEST_BUSY = '1' }
     $read = Wait-ReadyEvent $tool $ReadyTimeoutSec
     if ($null -eq $read -or $null -eq $read.Event -or $read.Event.event -ne 'ready') { Add-Result '処理中の --stop が3' FAIL '処理中の起動で ready が来ない'; Stop-Everything; return }
     $toolPid = [int]$read.Event.pid
+    $busy = Invoke-Once @('--status') $StatusTimeoutSec
+    $state = ''
+    try { $state = ($busy.Lines[0] | ConvertFrom-Json).state } catch {}
+    if ($state -eq 'busy' -and $busy.Code -eq 0) { Add-Result '処理中の --status' PASS 'state busy / 終了コード 0' }
+    else { Add-Result '処理中の --status' FAIL ("state {0} / 終了コード {1}" -f $state, $busy.Code) }
     $stop = Invoke-Once @('--stop') $StopTimeoutSec
     $alive = Test-Alive $toolPid
     if ($stop.Code -eq 3 -and $alive -and $stop.Lines.Count -gt 0) { Add-Result '処理中の --stop が3' PASS ("3 / 「{0}」 / 動き続けている" -f $stop.Lines[0]) }

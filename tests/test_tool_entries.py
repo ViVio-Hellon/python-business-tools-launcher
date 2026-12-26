@@ -306,3 +306,82 @@ class ManagerEntryTests(ManagerTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StopOrderTests(unittest.TestCase):
+    """終了の入口のあるツールは、止めるのが先・画面はあと (連携契約 v1 §6)。"""
+
+    def setUp(self) -> None:
+        import process_manager
+        from launcher.runtime_state import RunningTool
+
+        self.pm = process_manager
+        self.running = RunningTool(app_id="nlm.db-viewer", display_name="DBビューア",
+                                   pid=0, port=0, start_command="C:/t/Start.vbs")
+        self.calls: list[str] = []
+        self.entries = tool_entries.Entries(folder="C:/t", check="C:/t/launcher_check.bat",
+                                            check_url="", stop="C:/t/launcher_stop.bat",
+                                            problem="")
+
+    def run_stop(self, answer: tuple[bool, str], *, force: bool = False, alive=False):
+        def fake_run_stop(entries, **kwargs):
+            self.calls.append("stop" + (" --force" if kwargs.get("force") else ""))
+            return answer
+
+        def fake_close(running):
+            self.calls.append("close_browser")
+            return True
+
+        with mock.patch.object(self.pm.tool_entries, "for_record", return_value=self.entries), \
+                mock.patch.object(self.pm.tool_entries, "run_stop", side_effect=fake_run_stop), \
+                mock.patch.object(self.pm, "close_browser", side_effect=fake_close), \
+                mock.patch.object(self.pm, "_wait_stopped", return_value=not alive), \
+                mock.patch.object(self.pm, "_stop_methods",
+                                  side_effect=lambda r, res, **k: (self.calls.append("methods"),
+                                                                   setattr(res, "stopped", True),
+                                                                   res)[2]):
+            return self.pm._stop_chain(self.running, force=force, timeout=1.0,
+                                       on_backend=lambda: self.calls.append("on_backend"))
+
+    def test_止めたら_そのあとで画面を閉じる(self) -> None:
+        outcome = self.run_stop((True, "止めました"))
+        self.assertTrue(outcome.stopped)
+        self.assertEqual(self.calls, ["on_backend", "stop", "close_browser"])
+        self.assertTrue(outcome.browser_closed)
+
+    def test_断られたら画面を残す(self) -> None:
+        outcome = self.run_stop((False, "launcher_stop.bat の終了コードが 3 でした: 実行中の処理があります"))
+        self.assertFalse(outcome.stopped)
+        self.assertNotIn("close_browser", self.calls, "処理中なのに画面を閉じました")
+        self.assertFalse(outcome.browser_closed)
+        self.assertIn("実行中の処理があります", outcome.busy_jobs[0])
+
+    def test_強制終了は止まってから画面を閉じる(self) -> None:
+        outcome = self.run_stop((False, "止められませんでした"), force=True)
+        self.assertTrue(outcome.stopped)
+        self.assertEqual(self.calls, ["on_backend", "stop --force", "methods", "close_browser"])
+
+    def test_入口の無いツールはいままでどおり先に画面を閉じる(self) -> None:
+        empty = tool_entries.Entries(folder="C:/t", check="", check_url="", stop="", problem="")
+        with mock.patch.object(self.pm.tool_entries, "for_record", return_value=empty), \
+                mock.patch.object(self.pm, "close_browser",
+                                  side_effect=lambda r: self.calls.append("close_browser") or True), \
+                mock.patch.object(self.pm, "_stop_methods",
+                                  side_effect=lambda r, res, **k: (self.calls.append("methods"), res)[1]):
+            self.pm._stop_chain(self.running, force=False, timeout=1.0,
+                                on_backend=lambda: self.calls.append("on_backend"))
+        self.assertEqual(self.calls, ["close_browser", "on_backend", "methods"])
+
+
+class StopReasonLineTests(unittest.TestCase):
+    """停止の理由は1行目 (連携契約 v1 §6)。"""
+
+    def test_1行目を理由にする(self) -> None:
+        entries = tool_entries.Entries(folder="C:/t", check="", check_url="",
+                                       stop="C:/t/launcher_stop.bat", problem="")
+        with mock.patch.object(tool_entries, "_run",
+                               return_value=(3, "実行中の処理があります: 取り込み\n続けるには保存してください\n", "")):
+            ok, message = tool_entries.run_stop(entries)
+        self.assertFalse(ok)
+        self.assertIn("実行中の処理があります: 取り込み", message)
+        self.assertNotIn("続けるには", message)

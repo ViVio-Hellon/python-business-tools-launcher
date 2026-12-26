@@ -12,6 +12,8 @@
     ok      契約どおりの新方式のツール
     silent  起動しても ready も error も出さず、動き続ける (応答なし)
     busy    処理中のツール。--stop は 3 で断る。--stop --force で止まる
+            (ok でも、LAUNCHER_CONTRACT_TEST_BUSY=1 と --launcher-protocol 1 の
+            両方を付けて起動すると busy になる: 連携契約 v1 §9)
     crash   起動の途中で ready も error も出さずに落ちる (終了コード 1)
 
 状態は FAKE_TOOL_STATE_DIR (無ければ一時フォルダー) の <app_id>.json に置く。
@@ -182,8 +184,12 @@ def run(args) -> int:
         url = f"http://127.0.0.1:{server.server_address[1]}/"
         threading.Thread(target=server.serve_forever, daemon=True).start()
 
+    behavior = args.behavior
+    if managed and os.environ.get("LAUNCHER_CONTRACT_TEST_BUSY") == "1":
+        # 試験のときだけ処理中にする方法 (連携契約 v1 §9)。--launcher-protocol 1 と両方のときだけ
+        behavior = "busy"
     write_state(app_id, {"pid": os.getpid(), "mode": mode, "url": url,
-                         "behavior": args.behavior, "started": time.time()})
+                         "behavior": behavior, "started": time.time()})
     if args.behavior != "silent":
         event = dict(base, event="ready", pid=os.getpid(), reused=False)
         if url:

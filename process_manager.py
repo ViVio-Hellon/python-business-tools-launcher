@@ -426,24 +426,63 @@ def _stop_chain(running: RunningTool, *, force: bool, timeout: float,
                         display_name=running.display_name)
     log.info("停止開始: %s (force=%s)", running.summary(), force)
 
-    # **先に画面を閉じる** (要件定義書 §8.3 の処理順序)。
-    # バックエンドを先に落とすと、閉じるまでのあいだ利用者の画面に
-    # 「接続できません」が出る
-    result.browser_closed = close_browser(running)
-    if on_backend is not None:
-        on_backend()
-
     # **ツールが終了の入口 (`launcher_stop.bat` など) を用意していれば、
     # それに任せる** (ランチャー連携 §3.5・§3.6)。ランチャーの止め方
     # (停止要求・窓を閉じる・PID) は、利用者が強制終了を選んだときだけ続ける
     entries = tool_entries.for_record(running)
     if entries.stop:
-        outcome = _stop_by_entry(running, entries, timeout=timeout, force=force)
-        outcome.browser_closed = result.browser_closed
-        if outcome.stopped or not force:
-            return outcome
-        log.warning("%s。強制終了を選ばれたので、ランチャーの止め方で続けます",
-                    outcome.message)
+        return _stop_entry_first(running, entries, result, force=force,
+                                 timeout=timeout, on_backend=on_backend)
+
+    # **先に画面を閉じる** (要件定義書 §8.3 の処理順序)。
+    # バックエンドを先に落とすと、閉じるまでのあいだ利用者の画面に
+    # 「接続できません」が出る。終了の入口の無いツールだけ (入口のあるツールは
+    # 連携契約 v1 §6 の順番: `_stop_entry_first`)
+    result.browser_closed = close_browser(running)
+    if on_backend is not None:
+        on_backend()
+    return _stop_methods(running, result, force=force, timeout=timeout)
+
+
+def _stop_entry_first(running: RunningTool, entries: "tool_entries.Entries",
+                      result: StopResult, *, force: bool, timeout: float,
+                      on_backend: Optional[Callable[[], None]]) -> StopResult:
+    """終了の入口のあるツール。**止めるのが先、画面はあと** (連携契約 v1 §6)。
+
+    * 入口が 0 (止めた) と答えたら、**すぐ**画面を閉じる (止まったツールの
+      「接続できません」を見せない)
+    * 断られたら (0 以外) 画面を残す。未保存の入力を保存する画面を消さない。
+      強制終了するかは利用者が決める
+    * 強制終了でランチャーの止め方まで進んだときは、止まってから画面を閉じる
+    """
+    if on_backend is not None:
+        on_backend()
+    closed = {"done": False}
+
+    def close_now() -> None:
+        if not closed["done"]:
+            closed["done"] = True
+            result.browser_closed = close_browser(running)
+
+    outcome = _stop_by_entry(running, entries, timeout=timeout, force=force,
+                             on_stopped=close_now)
+    if outcome.stopped:
+        close_now()
+    outcome.browser_closed = result.browser_closed
+    if outcome.stopped or not force:
+        return outcome
+    log.warning("%s。強制終了を選ばれたので、ランチャーの止め方で続けます",
+                outcome.message)
+    outcome = _stop_methods(running, result, force=force, timeout=timeout)
+    if outcome.stopped:
+        close_now()
+    outcome.browser_closed = result.browser_closed
+    return outcome
+
+
+def _stop_methods(running: RunningTool, result: StopResult, *, force: bool,
+                  timeout: float) -> StopResult:
+    """ランチャーの止め方 (停止要求・窓を閉じる・stop.bat・PID) を順に試す。"""
 
     # アプリの窓のツールは、起動確認 (/api/health) に答えなくても**窓が
     # 生きていれば動いている**。以前はここで「応答しない」とみなして PID で
@@ -645,14 +684,21 @@ def _handle_unresponsive(running: RunningTool, result: StopResult, *,
 
 # --- 0. ツールが用意した終了の入口 ---------------------------------
 def _stop_by_entry(running: RunningTool, entries: "tool_entries.Entries", *,
-                   timeout: float, force: bool = False) -> StopResult:
-    """ツールの終了の入口を実行し、止まったことを確かめる。"""
+                   timeout: float, force: bool = False,
+                   on_stopped: Optional[Callable[[], None]] = None) -> StopResult:
+    """ツールの終了の入口を実行し、止まったことを確かめる。
+
+    `on_stopped` は、入口が 0 (止めた) と答えたときに、確かめを待たずに呼ぶ
+    (画面をすぐ閉じるため)。
+    """
     result = StopResult(app_id=running.app_id,
                         display_name=running.display_name)
     name = Path(entries.stop).name
     log.info("ツールの終了の入口に任せます: %s", entries.stop)
     ok, message = tool_entries.run_stop(entries, timeout=max(timeout, 10.0),
                                         force=force)
+    if ok and on_stopped is not None:
+        on_stopped()
     if not ok:
         # ツールが断った (0 以外)。**待たずにすぐ知らせる**
         stopped = False

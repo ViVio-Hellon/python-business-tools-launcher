@@ -97,6 +97,25 @@ class FakeToolTests(unittest.TestCase):
         self.assertEqual(crash.wait(10), 1)
         self.assertNotIn('"ready"', crash.stdout.read())
 
+    def test_試験の環境変数で処理中になる(self) -> None:
+        """連携契約 v1 §9: LAUNCHER_CONTRACT_TEST_BUSY=1 と --launcher-protocol 1 の両方のときだけ。"""
+        self.env["LAUNCHER_CONTRACT_TEST_BUSY"] = "1"
+        plain = self.start("ok")                # --launcher-protocol が無い: 処理中にしない
+        time.sleep(1.0)
+        self.assertEqual(json.loads(self.run_once("ok", "--status").stdout)["state"], "ready")
+        self.assertEqual(self.run_once("ok", "--stop").returncode, 0)
+        plain.wait(10)
+        proc = self.start("ok", "--launcher-protocol", "1")
+        self.ready(proc)
+        self.assertEqual(json.loads(self.run_once("ok", "--status").stdout)["state"], "busy")
+        self.assertEqual(self.run_once("ok", "--stop").returncode, 3)
+        self.assertEqual(self.run_once("ok", "--stop", "--force").returncode, 0)
+        proc.wait(10)
+
+    def test_確認スクリプトはBOM付きUTF8(self) -> None:
+        """日本語の Windows PowerShell 5.1 は、BOM の無い UTF-8 を CP932 として読む。"""
+        self.assertTrue(CHECK.read_bytes().startswith(b"\xef\xbb\xbf"))
+
     def test_標準出力を閉じても動き続ける(self) -> None:
         proc = self.start("ok", "--launcher-protocol", "1")
         self.ready(proc)
@@ -118,8 +137,7 @@ class ContractCheckTests(unittest.TestCase):
                               capture_output=True, text=True, encoding="utf-8", env=env, timeout=300)
 
     def test_契約どおりなら合格(self) -> None:
-        result = self.run_check("ok", f"-BusyExe '{sys.executable}'",
-                                f"-BusyExeArgs @('{FAKE}','--behavior','busy')")
+        result = self.run_check("ok")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("不合格 0", result.stdout)
 

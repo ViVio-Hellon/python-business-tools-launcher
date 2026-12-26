@@ -364,7 +364,9 @@ def run_stop(entries: Entries, *, timeout: Optional[float] = None,
         return False, problem
     output = output.strip()
     if code != 0:
-        tail = output.splitlines()[-1][:120] if output else ""
+        # 理由は1行目 (連携契約 v1 §6「理由を日本語の文で1行だけ書く」)
+        lines = [line.strip() for line in output.splitlines() if line.strip()]
+        tail = lines[0][:120] if lines else ""
         return False, f"{name} の終了コードが {code} でした" + (f": {tail}" if tail else "")
     return True, f"{name} で終了しました"
 
