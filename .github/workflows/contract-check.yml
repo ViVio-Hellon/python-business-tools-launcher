@@ -38,7 +38,7 @@ jobs:
         run: |
           $env:FAKE_TOOL_STATE_DIR = Join-Path $env:RUNNER_TEMP 'fake_ok'
           $python = (Get-Command python).Source
-          powershell -NoProfile -ExecutionPolicy Bypass -Command "& .\contract\contract_check.ps1 -Exe '$python' -ExeArgs @('contract\fakes\fake_tool.py','--behavior','ok') -AppId fake.contract-tool -ReadyTimeoutSec 20; exit `$LASTEXITCODE"
+          powershell -NoProfile -ExecutionPolicy Bypass -Command "& .\contract\contract_check.ps1 -Exe '$python' -ExeArgs @('contract\fakes\fake_tool.py','--behavior','ok') -AppId fake.contract-tool -ReadyTimeoutSec 20 -Strict; exit `$LASTEXITCODE"
           if ($LASTEXITCODE -ne 0) { throw "contract check failed (exit $LASTEXITCODE)" }
 
       - name: 応答なし・途中で落ちる偽ツールは不合格になる
@@ -50,6 +50,7 @@ jobs:
             if ($LASTEXITCODE -ne 1) { throw "$behavior was not caught (exit $LASTEXITCODE)" }
             Write-Host "$behavior failed as expected"
           }
+          exit 0
 
       - name: 偽ツールの試験 (Windows)
         run: |

@@ -26,6 +26,9 @@
   「処理中の --stop が3」「--force」は、環境変数 LAUNCHER_CONTRACT_TEST_BUSY=1 と
   --launcher-protocol 1 を付けて起動し、処理中にして確かめる (連携契約 v1 §9)。
 
+.PARAMETER Strict
+  「確かめていない」項目も不合格として数える (Windows の GitHub Actions で使う)。
+
 .PARAMETER ReadyTimeoutSec
   ready を待つ秒数。
 
@@ -43,7 +46,8 @@ param(
     [string[]]$Modes = @('desktop', 'browser'),
     [int]$ReadyTimeoutSec = 60,
     [int]$StatusTimeoutSec = 10,
-    [int]$StopTimeoutSec = 60
+    [int]$StopTimeoutSec = 60,
+    [switch]$Strict
 )
 
 Set-StrictMode -Version 2.0
@@ -161,9 +165,22 @@ function Wait-Gone([int]$ProcessId, [int]$TimeoutSec) {
 
 function Get-ListeningPorts([int]$ProcessId) {
     # 待ち受けているポート。調べられなければ $null (Linux の PowerShell など)
-    if (-not (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue)) { return $null }
-    return @(Get-NetTCPConnection -State Listen -OwningProcess $ProcessId -ErrorAction SilentlyContinue |
-             ForEach-Object { $_.LocalPort })
+    try { Import-Module NetTCPIP -ErrorAction Stop } catch {}
+    if (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue) {
+        return @(Get-NetTCPConnection -State Listen -OwningProcess $ProcessId -ErrorAction SilentlyContinue |
+                 ForEach-Object { $_.LocalPort })
+    }
+    # Get-NetTCPConnection が使えない Windows でも、netstat はある
+    $onWindows = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+    if (-not $onWindows) { return $null }
+    $ports = New-Object System.Collections.ArrayList
+    foreach ($line in (& netstat.exe -ano -p TCP)) {
+        $cols = @($line.Trim() -split '\s+')
+        if ($cols.Count -ge 5 -and $cols[3] -eq 'LISTENING' -and $cols[4] -eq [string]$ProcessId) {
+            [void]$ports.Add(($cols[1] -split ':')[-1])
+        }
+    }
+    return @($ports)
 }
 
 function Get-Health([string]$Url) {
@@ -359,4 +376,6 @@ $fail = @($script:Results | Where-Object { $_.Outcome -eq 'FAIL' }).Count
 $pass = @($script:Results | Where-Object { $_.Outcome -eq 'PASS' }).Count
 $skip = @($script:Results | Where-Object { $_.Outcome -eq 'SKIP' }).Count
 Write-Host ("合格 {0} / 不合格 {1} / 確かめていない {2}" -f $pass, $fail, $skip)
-if ($fail -gt 0) { exit 1 } else { exit 0 }
+if ($fail -gt 0) { exit 1 }
+if ($Strict -and $skip -gt 0) { Write-Host '-Strict: 確かめていない項目があるので不合格にします'; exit 1 }
+exit 0
