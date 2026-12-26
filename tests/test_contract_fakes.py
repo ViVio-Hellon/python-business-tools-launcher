@@ -1,0 +1,134 @@
+"""連携契約 v1 の試験用の偽ツール (contract/fakes/fake_tool.py) が契約どおりに振る舞うか (段階A)
+
+偽ツールは契約確認スクリプトとランチャーの試験の土台なので、それ自体を確かめておく。
+PowerShell があれば、契約確認スクリプトも偽ツールに対して動かす。
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+FAKE = ROOT / "contract" / "fakes" / "fake_tool.py"
+CHECK = ROOT / "contract" / "contract_check.ps1"
+
+
+class FakeToolTests(unittest.TestCase):
+
+    def setUp(self) -> None:
+        self.state = tempfile.mkdtemp()
+        self.env = {**os.environ, "FAKE_TOOL_STATE_DIR": self.state}
+        self.addCleanup(self.run_once, "ok", "--stop", "--force")
+
+    def start(self, behavior: str, *args: str) -> subprocess.Popen:
+        proc = subprocess.Popen([sys.executable, str(FAKE), "--behavior", behavior, *args],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                encoding="utf-8", env=self.env)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        return proc
+
+    def run_once(self, behavior: str, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(FAKE), "--behavior", behavior, *args],
+                              capture_output=True, text=True, encoding="utf-8", env=self.env,
+                              timeout=20)
+
+    def ready(self, proc: subprocess.Popen) -> dict:
+        while True:
+            line = proc.stdout.readline()
+            self.assertTrue(line, "ready の前に標準出力が閉じた")
+            event = json.loads(line)
+            if event["event"] != "progress":
+                return event
+
+    def test_ブラウザ版_ready_health_status_stop(self) -> None:
+        proc = self.start("ok", "--browser", "--launcher-protocol", "1")
+        event = self.ready(proc)
+        self.assertEqual((event["protocol"], event["event"], event["mode"], event["reused"]),
+                         (1, "ready", "browser", False))
+        with urllib.request.urlopen(event["url"] + "api/health", timeout=5) as res:
+            health = json.load(res)
+        self.assertEqual((health["app_id"], health["pid"], health["ready"]),
+                         (event["app_id"], event["pid"], True))
+        status = self.run_once("ok", "--status")
+        self.assertEqual(status.returncode, 0)
+        self.assertEqual(json.loads(status.stdout)["state"], "ready")
+        text = self.run_once("ok", "--status", "--text")
+        self.assertIn(event["url"], text.stdout.strip().splitlines()[-1])
+        stop = self.run_once("ok", "--stop")
+        self.assertEqual((stop.returncode, stop.stdout.splitlines()[0]), (0, "止めました"))
+        self.assertEqual(proc.wait(10), 0)
+        self.assertEqual(self.run_once("ok", "--status").returncode, 1)
+
+    def test_2つ目は再利用_別モードはエラー(self) -> None:
+        first = self.ready(self.start("ok", "--launcher-protocol", "1"))
+        again = self.start("ok", "--launcher-protocol", "1")
+        event = self.ready(again)
+        self.assertEqual((event["reused"], event["pid"]), (True, first["pid"]))
+        self.assertEqual(again.wait(10), 0)
+        other = self.start("ok", "--browser", "--launcher-protocol", "1")
+        event = self.ready(other)
+        self.assertEqual((event["event"], event["code"]), ("error", "already_running_other_mode"))
+        self.assertNotEqual(other.wait(10), 0)
+
+    def test_処理中は3で断り_forceで止まる(self) -> None:
+        proc = self.start("busy", "--launcher-protocol", "1")
+        self.ready(proc)
+        stop = self.run_once("ok", "--stop")
+        self.assertEqual(stop.returncode, 3)
+        self.assertIsNone(proc.poll(), "処理中なのに止まった")
+        self.assertEqual(self.run_once("ok", "--stop", "--force").returncode, 0)
+        proc.wait(10)
+
+    def test_応答なしと途中で落ちる(self) -> None:
+        silent = self.start("silent", "--browser", "--launcher-protocol", "1")
+        self.assertEqual(json.loads(silent.stdout.readline())["event"], "progress")
+        time.sleep(1.0)
+        self.assertIsNone(silent.poll())
+        self.assertEqual(self.run_once("ok", "--status").returncode, 2)
+        crash = self.start("crash", "--launcher-protocol", "1")
+        self.assertEqual(crash.wait(10), 1)
+        self.assertNotIn('"ready"', crash.stdout.read())
+
+    def test_標準出力を閉じても動き続ける(self) -> None:
+        proc = self.start("ok", "--launcher-protocol", "1")
+        self.ready(proc)
+        proc.stdout.close()
+        time.sleep(1.0)
+        self.assertIsNone(proc.poll())
+        self.assertEqual(self.run_once("ok", "--status").returncode, 0)
+
+
+@unittest.skipUnless(shutil.which("pwsh") or shutil.which("powershell"), "PowerShell が要る")
+class ContractCheckTests(unittest.TestCase):
+
+    def run_check(self, behavior: str, *extra: str) -> subprocess.CompletedProcess:
+        shell = shutil.which("pwsh") or shutil.which("powershell")
+        command = (f"& '{CHECK}' -Exe '{sys.executable}' -ExeArgs @('{FAKE}','--behavior','{behavior}') "
+                   f"-AppId fake.contract-tool -ReadyTimeoutSec 8 {' '.join(extra)}; exit $LASTEXITCODE")
+        env = {**os.environ, "FAKE_TOOL_STATE_DIR": tempfile.mkdtemp()}
+        return subprocess.run([shell, "-NoLogo", "-NoProfile", "-Command", command],
+                              capture_output=True, text=True, encoding="utf-8", env=env, timeout=300)
+
+    def test_契約どおりなら合格(self) -> None:
+        result = self.run_check("ok", f"-BusyExe '{sys.executable}'",
+                                f"-BusyExeArgs @('{FAKE}','--behavior','busy')")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("不合格 0", result.stdout)
+
+    def test_応答なしと途中で落ちるは不合格(self) -> None:
+        for behavior in ("silent", "crash"):
+            with self.subTest(behavior=behavior):
+                result = self.run_check(behavior, "-Modes browser")
+                self.assertEqual(result.returncode, 1, result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
