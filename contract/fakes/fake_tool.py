@@ -267,7 +267,21 @@ def stop(args) -> int:
     return 0
 
 
+def _utf8_streams() -> None:
+    """標準出力・標準エラーを UTF-8 (BOM なし) にする (契約 §3)。
+
+    Windows の Python は、パイプへ書くときの文字コードがその PC の既定 (cp1252・cp932
+    など) になる。日本語を書けずに行ごと消えていた (Windows の試験で見つかった)。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main(argv=None) -> int:
+    _utf8_streams()
     parser = argparse.ArgumentParser()
     parser.add_argument("--behavior", choices=("ok", "silent", "busy", "crash"), default="ok")
     parser.add_argument("--app-id", default="fake.contract-tool")
