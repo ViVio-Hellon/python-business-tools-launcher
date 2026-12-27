@@ -302,10 +302,11 @@ mod tests {
     fn python_と同じ起動行() {
         let p = Placement::new("/h", "/l");
         let profile = profile_dir(&p, "nlm.db viewer/x");
-        assert_eq!(profile, Path::new("/l/browser/nlm.db_viewer_x"));
+        let expected = Path::new("/l").join("browser").join("nlm.db_viewer_x");
+        assert_eq!(profile, expected);
         let a = app_window_args("http://127.0.0.1:5000/", &profile);
         assert_eq!(a[0], "--app=http://127.0.0.1:5000/");
-        assert_eq!(a[1], "--user-data-dir=/l/browser/nlm.db_viewer_x");
+        assert_eq!(a[1], format!("--user-data-dir={}", expected.display()));
         assert!(a.contains(&"--no-first-run".to_string()));
         assert!(a.contains(&"--disable-background-timer-throttling".to_string()));
     }
