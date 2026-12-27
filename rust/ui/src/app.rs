@@ -289,11 +289,10 @@ fn run_inner(p: Placement, opts: Options) -> Result<(), String> {
     }
     wire_bar(&app, &bar);
     app.borrow().trace.log("INFO", "start", &format!("マスタ: {} / ツール {} 個", app.borrow().last_sync.describe(), app.borrow().tools.len()));
-    adopt_running(&app);
-    app.borrow().trace.log("INFO", "start", "引き継ぎを確かめました");
     refresh_bar(&app);
     bar.show().map_err(|e| e.to_string())?;
     app.borrow().trace.log("INFO", "start", "バーを出しました");
+    adopt_running(&app);
     native::hide_from_taskbar(bar.window());
     place_bar(&app, true);
     let _timers = start_timers(&app);
@@ -587,16 +586,26 @@ pub fn stop_tool(app: &Shared, app_id: &str, force: bool) {
     });
 }
 
-/// 前から動いているツールを引き継ぐ (二重に起動しない)
+/// 前から動いているツールを引き継ぐ (二重に起動しない)。バーを出してから、裏で確かめる
 fn adopt_running(app: &Shared) {
     let (p, list) = { let a = app.borrow(); (a.p.clone(), a.tools.clone()) };
-    if let Ok(found) = tools::adopt(&p, &list) {
-        let mut a = app.borrow_mut();
-        for id in found {
-            a.states.insert(id, ToolState::Running);
-            a.engaged = true;
-        }
-    }
+    let weak = app.borrow().bar.clone();
+    let handle = AppHandle::new(app);
+    std::thread::spawn(move || {
+        let found = tools::adopt(&p, &list).unwrap_or_default();
+        let _ = weak.upgrade_in_event_loop(move |_| {
+            let Some(app) = handle.get() else { return };
+            app.borrow().trace.log("INFO", "start", &format!("引き継ぎを確かめました: {}", if found.is_empty() { "なし".to_string() } else { found.join("、") }));
+            for id in found {
+                if app.borrow().states.get(&id).is_none() {
+                    app.borrow_mut().states.insert(id, ToolState::Running);
+                    app.borrow_mut().engaged = true;
+                }
+            }
+            refresh_bar(&app);
+            place_bar(&app, true);
+        });
+    });
 }
 
 // ------------------------------------------------------------------ 起動中の窓

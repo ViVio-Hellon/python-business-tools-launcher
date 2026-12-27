@@ -577,13 +577,20 @@ pub struct Adopted {
 /// 動いているツールを引き継ぐ (Python 版 `adopt_running`)。記録があっても、起動確認が答えなければ落とす
 pub fn adopt(p: &Placement, tools: &[Tool]) -> Result<Vec<Adopted>> {
     let records = runstate::read_all(&p.running_state());
+    // 全部のツールを同時に確かめる (Windows では、閉じたポートへの接続が断られるまで 2 秒ほどかかる。
+    // 1つずつだと、ツールが多いと起動が数十秒止まる)
+    let checks: Vec<(Tool, Check)> = std::thread::scope(|sc| {
+        let handles: Vec<_> = tools.iter().map(|tool| {
+            let rec = records.get(&tool.app_id).cloned();
+            sc.spawn(move || (tool.clone(), check(tool, rec.as_ref())))
+        }).collect();
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
+    });
     let mut keep = std::collections::BTreeMap::new();
     let mut adopted = Vec::new();
-    for tool in tools {
-        let rec = records.get(&tool.app_id);
-        let c = check(tool, rec);
+    for (tool, c) in checks {
         if c.alive() {
-            keep.insert(tool.app_id.clone(), record_for(tool, &c, None, rec));
+            keep.insert(tool.app_id.clone(), record_for(&tool, &c, None, records.get(&tool.app_id)));
             adopted.push(Adopted { app_id: tool.app_id.clone(), check: c });
         }
     }
