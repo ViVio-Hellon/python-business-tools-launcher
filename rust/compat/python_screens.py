@@ -63,7 +63,8 @@ def main() -> int:
     slow = made[0][0]
     start = Path(slow["start"])
     text = start.read_text(encoding="ascii", errors="replace")
-    start.write_text(text.replace("--app-root", "--ready-after 25 --app-root", 1), encoding="ascii")
+    assert '"--app-root"' in text, text
+    start.write_text(text.replace('"--app-root"', '"--ready-after" "25" "--app-root"', 1), encoding="ascii")
     for spec, name in made:
         tool_registry.save(tool_registry.Tool(app_id=spec["app_id"], display_name=name, start_command=spec["start"],
                                               port=spec["port"], stop_method="auto", ui_mode="browser"))
@@ -111,7 +112,25 @@ def main() -> int:
         root.after(4000, lambda: shot(root, "05_progress"))
         root.after(4500, lambda: bar.on_select(made[1][0]["app_id"]))
         root.after(14000, lambda: shot(root, "06_bar_running"))
-        root.after(15000, finish)
+        root.after(15000, settings_while_running)
+
+    def settings_while_running() -> None:
+        holder: dict = {}
+        orig_init = SettingsDialog.__init__
+
+        def inside() -> None:
+            shot(root, "07_settings_with_running_bar")
+            holder["d"].cancel()
+
+        def hooked(self, *a, **k):
+            holder["d"] = self
+            root.after(2500, inside)
+            orig_init(self, *a, **k)
+
+        SettingsDialog.__init__ = hooked
+        SettingsDialog(root)
+        SettingsDialog.__init__ = orig_init
+        root.after(500, finish)
 
     def finish() -> None:
         for spec, _ in made:
