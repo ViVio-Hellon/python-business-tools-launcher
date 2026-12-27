@@ -105,11 +105,10 @@ pub fn real_launcher_running(real_lock: &PathBuf) -> Option<LockInfo> {
     read(real_lock).filter(holder_alive)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn 取る_止め合う_残りを片付ける() {
         let d = tempfile::tempdir().unwrap();

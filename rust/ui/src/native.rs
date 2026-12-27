@@ -155,7 +155,7 @@ pub fn pick_folder(owner: Option<&slint::Window>, title: &str) -> Option<PathBuf
         if pidl.is_null() {
             return None;
         }
-        let mut buf = [0u16; 1024];
+        let mut buf = [0u16; 260];
         if SHGetPathFromIDListW(pidl, &mut buf).as_bool() {
             let len = buf.iter().position(|c| *c == 0).unwrap_or(0);
             return Some(PathBuf::from(String::from_utf16_lossy(&buf[..len])));
