@@ -16,10 +16,13 @@ pub mod fleet;
 pub mod http;
 pub mod legacy;
 pub mod master;
+pub mod master_write;
 pub mod placement;
+pub mod probe;
 pub mod process;
 pub mod runstate;
 pub mod settings;
+pub mod sync;
 pub mod tools;
 pub mod trace;
 
