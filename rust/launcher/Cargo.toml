@@ -12,6 +12,10 @@ path = "src/lib.rs"
 name = "launcher-cli"
 path = "src/bin/launcher_cli.rs"
 
+[[bin]]
+name = "launcher-waiter"
+path = "src/bin/launcher_waiter.rs"
+
 [dependencies]
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde_json = "1"

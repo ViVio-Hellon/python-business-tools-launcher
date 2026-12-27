@@ -118,6 +118,14 @@ impl Placement {
     pub fn source_dir_for_version(&self, version: &str) -> PathBuf {
         self.shared_app_dir().join(version)
     }
+    /// 版を写しておくローカルのフォルダー (`<ローカル>\app`)。案B では写さない
+    pub fn local_app_dir(&self) -> PathBuf {
+        self.local.join("app")
+    }
+    /// 起動の前にローカルへ写すか (案C は写す。案B は共有から直接動かす)
+    pub fn copies_to_local(&self) -> bool {
+        LAYOUT == Layout::LocalCopy
+    }
     /// 最後に使ったホームを覚えるファイル (共有につながらないときの起動に使う)
     pub fn last_home_file(&self) -> PathBuf {
         self.local.join("app").join("last_home.txt")

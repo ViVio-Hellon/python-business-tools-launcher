@@ -204,30 +204,44 @@ pub fn close(session_identity: &Identity, wait: Duration) -> bool {
         // もう閉じた、または番号が別のプロセスに使い回された。どちらでも、そのプロセスには触らない
         return true;
     }
+    // 頼む前に、画面の子プロセスを覚えておく (番号・起動時刻・道)。親が先に終わると、子は親から辿れなくなる
+    let children: Vec<Identity> = process::descendants(session_identity.pid).into_iter().filter_map(Identity::of).collect();
     // まず窓に「閉じて」と頼む (× ボタンと同じ)
     process::close_windows(session_identity.pid);
-    let end = Instant::now() + wait;
-    while Instant::now() < end {
-        if !session_identity.still_same() {
+    let parent_gone = wait_until(wait, || !session_identity.still_same());
+    if !parent_gone {
+        // 閉じなければ、その画面のプロセスと子を止める (確かめてから)
+        for d in process::descendants(session_identity.pid) {
+            if let Some(i) = Identity::of(d) {
+                process::terminate_verified(&i);
+            }
+        }
+        process::terminate_verified(session_identity);
+        if !wait_until(Duration::from_secs(5), || !session_identity.still_same()) {
+            return false;
+        }
+    }
+    // 親が終わったあとに残った、覚えておいた子 (同じプロセスのままのものだけ) を止める
+    let left = || children.iter().filter(|c| c.still_same()).count() == 0;
+    if !wait_until(Duration::from_secs(3), left) {
+        for c in &children {
+            process::terminate_verified(c);
+        }
+    }
+    wait_until(Duration::from_secs(5), left)
+}
+
+fn wait_until(limit: Duration, done: impl Fn() -> bool) -> bool {
+    let end = Instant::now() + limit;
+    loop {
+        if done() {
             return true;
+        }
+        if Instant::now() >= end {
+            return false;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    // 閉じなければ、その画面のプロセスと子を止める (確かめてから)
-    for d in process::descendants(session_identity.pid) {
-        if let Some(i) = Identity::of(d) {
-            process::terminate_verified(&i);
-        }
-    }
-    process::terminate_verified(session_identity);
-    let end = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < end {
-        if !session_identity.still_same() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    false
 }
 
 /// その画面の窓を前に出す (動いているツールのボタンを押したとき)。Windows だけ
