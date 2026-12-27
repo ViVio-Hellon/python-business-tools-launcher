@@ -1,0 +1,75 @@
+# C0-1: Win32 + Slint の画面の試作をビルドし、Windows で自己試験を動かす。
+# run: の中は英数字だけにする (Windows PowerShell 5.1 が BOM の無い日本語を読めない)。
+name: ui-spike
+
+on:
+  push:
+    paths:
+      - "prototypes/ui-spike/**"
+      - ".github/workflows/ui-spike.yml"
+  workflow_dispatch:
+
+jobs:
+  build-and-selftest:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: powershell
+        working-directory: prototypes/ui-spike
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        run: |
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            prototypes/ui-spike/target
+          key: ui-spike-${{ hashFiles('prototypes/ui-spike/Cargo.toml', 'prototypes/ui-spike/Cargo.lock') }}
+
+      - name: Build (release)
+        run: |
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          $exe = Get-Item target\release\ui-spike.exe
+          Write-Host ("exe size: {0:N1} MB" -f ($exe.Length / 1MB))
+
+      - name: Selftest - software renderer (must pass)
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'selftest-software.json'
+          $p = Start-Process -FilePath target\release\ui-spike.exe -ArgumentList '--software', '--selftest', $out -PassThru -Wait
+          if (Test-Path $out) { Get-Content $out -Encoding UTF8 } else { Write-Host 'no result file' }
+          if ($p.ExitCode -ne 0) { throw "selftest (software) failed: exit $($p.ExitCode)" }
+
+      - name: Selftest - default renderer (OpenGL; runner has no GPU, result is recorded)
+        continue-on-error: true
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'selftest-default.json'
+          $p = Start-Process -FilePath target\release\ui-spike.exe -ArgumentList '--selftest', $out -PassThru -Wait
+          if (Test-Path $out) { Get-Content $out -Encoding UTF8 } else { Write-Host 'no result file' }
+          if ($p.ExitCode -ne 0) { throw "selftest (default) failed: exit $($p.ExitCode)" }
+
+      - name: Package
+        if: always()
+        run: |
+          $pkg = Join-Path $env:RUNNER_TEMP 'ui-spike'
+          New-Item -ItemType Directory -Force $pkg | Out-Null
+          if (Test-Path target\release\ui-spike.exe) { Copy-Item target\release\ui-spike.exe $pkg }
+          Copy-Item CHECKLIST.md $pkg
+          Get-ChildItem $env:RUNNER_TEMP -Filter 'selftest-*.json' | Copy-Item -Destination $pkg
+          $lic = Get-ChildItem $env:USERPROFILE\.cargo\registry\src -Directory -Filter 'slint-1.19.1' -Recurse -Depth 1 | Select-Object -First 1
+          if ($lic) { Copy-Item (Join-Path $lic.FullName 'LICENSES') (Join-Path $pkg 'LICENSES-slint') -Recurse }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-spike-windows
+          path: ${{ runner.temp }}/ui-spike
+          retention-days: 30

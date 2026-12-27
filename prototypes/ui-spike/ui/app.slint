@@ -1,0 +1,119 @@
+// C0-1 画面の試作。本番の画面ではない (確かめたいことだけを並べる)
+import { Button, LineEdit, TextEdit, CheckBox, ScrollView, AboutSlint, VerticalBox, HorizontalBox } from "std-widgets.slint";
+
+export global Theme {
+    out property <color> bg: #1f2833;
+    out property <color> panel: #2a3542;
+    out property <color> fg: #e8eef4;
+    out property <color> muted: #9aa7b4;
+    out property <string> font: "Yu Gothic UI";
+}
+
+// 1. ランチャーバー: 枠なし・最前面・タスクバーに出さない (タスクバーは Win32 で外す)
+export component Bar inherits Window {
+    title: "試作バー";
+    no-frame: true;
+    always-on-top: true;
+    width: 760px;
+    height: 56px;
+    background: Theme.bg;
+    default-font-family: Theme.font;
+    in property <string> info: "";
+    callback move-center();
+    callback move-bottom-left();
+    callback next-monitor();
+    callback open-workbench();
+    callback open-about();
+    callback quit();
+
+    HorizontalLayout {
+        padding: 8px;
+        spacing: 6px;
+        Button { text: "中央へ"; clicked => { root.move-center(); } }
+        Button { text: "左下へ"; clicked => { root.move-bottom-left(); } }
+        Button { text: "次の画面へ"; clicked => { root.next-monitor(); } }
+        Button { text: "入力と表"; clicked => { root.open-workbench(); } }
+        Button { text: "バージョン情報"; clicked => { root.open-about(); } }
+        Text {
+            text: root.info;
+            color: Theme.muted;
+            vertical-alignment: center;
+            font-size: 11px;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Button { text: "終了"; clicked => { root.quit(); } }
+    }
+}
+
+export struct PcRow {
+    no: int,
+    login: string,
+    pc: string,
+    checks: [bool],
+}
+
+// 2. 日本語入力のある入力欄と、PC×ツール表に近い大きさの表
+export component Workbench inherits Window {
+    title: "試作: 入力と表";
+    preferred-width: 1180px;
+    preferred-height: 760px;
+    background: Theme.bg;
+    default-font-family: Theme.font;
+    in property <[string]> tools: [];
+    in property <[PcRow]> rows: [];
+    in property <string> status: "";
+    in-out property <string> typed: "";
+    callback toggled(int, int, bool);
+
+    VerticalBox {
+        Text { text: "日本語入力 (IME) の確かめ: 下の欄に「日報看板 カレンダー」と入力してください"; color: Theme.fg; }
+        LineEdit {
+            placeholder-text: "ここに日本語を入力";
+            text <=> root.typed;
+        }
+        TextEdit { text: "複数行の入力欄 (備考など)。変換中の文字が欄の中に出ることを確かめる"; height: 64px; }
+        Text { text: "入力した文字: " + root.typed; color: Theme.muted; }
+        Text { text: root.status; color: Theme.muted; }
+        ScrollView {
+            vertical-stretch: 1;
+            content-width: 300px + root.tools.length * 70px;
+            content-height: 30px + root.rows.length * 28px;
+            // 見出し
+            for name[i] in root.tools: Text {
+                x: 300px + i * 70px; y: 2px; width: 68px; height: 26px;
+                text: name; color: Theme.fg; font-size: 11px;
+                horizontal-alignment: center; vertical-alignment: center; overflow: elide;
+            }
+            Text { x: 6px; y: 2px; text: "No  ログインID / PC名"; color: Theme.muted; height: 26px; vertical-alignment: center; }
+            for row[r] in root.rows: Rectangle {
+                x: 0; y: 30px + r * 28px; width: 300px + root.tools.length * 70px; height: 28px;
+                background: mod(r, 2) == 0 ? Theme.panel : Theme.bg;
+                Text {
+                    x: 6px; width: 290px; height: 28px; vertical-alignment: center;
+                    text: row.no + "  " + row.login + " / " + row.pc; color: Theme.fg; overflow: elide;
+                }
+                for checked[c] in row.checks: CheckBox {
+                    x: 300px + c * 70px + 24px; y: 2px;
+                    checked: checked;
+                    toggled => { root.toggled(r, c, self.checked); }
+                }
+            }
+        }
+    }
+}
+
+// 3. バージョン情報: Slint の Royalty-free License 2.0 の条件 (AboutSlint を出す)
+export component About inherits Window {
+    title: "バージョン情報";
+    background: Theme.bg;
+    default-font-family: Theme.font;
+    in property <string> version: "";
+    VerticalBox {
+        alignment: start;
+        Text { text: "業務ツール統合ランチャー (画面の試作)"; color: Theme.fg; font-size: 16px; }
+        Text { text: root.version; color: Theme.muted; }
+        Text { text: "この画面は Slint を使っています:"; color: Theme.muted; }
+        AboutSlint { }
+    }
+}
