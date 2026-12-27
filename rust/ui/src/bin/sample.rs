@@ -3,6 +3,7 @@
 //!   bar4-idle / bar4-running / bar17 / bar-select / progress / settings-tools / settings-tools-v1 /
 //!   settings-pcs / settings-pcs-scrolled / settings-local / settings-records / settings-password / settings-with-bar
 //! 拡大率は環境変数 SLINT_SCALE_FACTOR (1.25 / 1.5) で試す
+#![windows_subsystem = "windows"]
 use launcher_ui::{sample, BarWindow, ProgressWindow, SettingsWindow};
 use slint::ComponentHandle;
 
@@ -12,9 +13,14 @@ fn main() -> Result<(), slint::PlatformError> {
     let (wx, wy, ww, wh) = launcher_ui::screen::work_area();
     if mode.starts_with("bar") {
         let w = BarWindow::new()?;
-        let fit = launcher_ui::screen::tools_that_fit(&sample::bar_tools_n(17, &[], &[]).iter().map(|t| t.name.to_string()).collect::<Vec<_>>(), ww as f32 / scale);
+        let n = if mode == "bar17" { 17 } else { 4 };
+        let fit = launcher_ui::screen::tools_that_fit(&sample::bar_tools_n(n, &[], &[]).iter().map(|t| t.name.to_string()).collect::<Vec<_>>(), ww as f32 / scale);
         sample::configure_bar(&w, &mode, fit);
-        w.window().set_position(slint::PhysicalPosition::new(wx + 8, wy + wh / 2 - 40));
+        w.set_status_width(launcher_ui::screen::status_width(ww as f32 / scale));
+        w.show()?;
+        let size = w.window().size();
+        let x = (wx + (ww - size.width as i32) / 2).max(wx);
+        w.window().set_position(slint::PhysicalPosition::new(x, wy + wh / 2 - 40));
         w.on_quit_clicked(|| { let _ = slint::quit_event_loop(); });
         return w.run();
     }

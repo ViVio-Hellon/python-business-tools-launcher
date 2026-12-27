@@ -103,7 +103,8 @@ pub fn configure_bar(w: &crate::BarWindow, mode: &str, fit: usize) {
     match mode {
         "bar4-running" => {
             let t = bar_tools_n(4, &[1], &[]);
-            w.set_tools(model(t.clone()));
+            w.set_tools(model(t[..fit.min(4)].to_vec()));
+            w.set_hidden_tools(model(t[fit.min(4)..].to_vec()));
             w.set_state("running".into());
             w.set_status_text("動作中：在庫照会".into());
             w.set_status_full("動作中：在庫照会 (http://127.0.0.1:8741/ ・ 起動して 12 分)".into());

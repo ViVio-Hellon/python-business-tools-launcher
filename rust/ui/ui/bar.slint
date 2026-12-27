@@ -34,6 +34,7 @@ export component BarView inherits Rectangle {
     in property <bool> has-detail: false;
     in property <string> version: "v2.0.0";
     in property <bool> newer: false;             // 新しい版がある
+    in property <length> status-width: 300px;    // 状態表示の幅 (狭い画面・大きい拡大率では縮める)
     callback tool-clicked(string);
     callback picked(string);
     callback open-clicked();
@@ -164,7 +165,7 @@ export component BarView inherits Rectangle {
         // --- 状態表示 (幅を決める。収まらない文は … で切り、全文はマウスを載せたときと［詳細］) ---
         status-area := HorizontalLayout {
             padding-left: 12px;
-            width: 300px + 12px;
+            width: root.status-width + 12px;
             spacing: 6px;
             alignment: start;
             VerticalLayout {
@@ -247,6 +248,7 @@ export component BarWindow inherits Window {
     in property <bool> has-detail <=> view.has-detail;
     in property <string> version <=> view.version;
     in property <bool> newer <=> view.newer;
+    in property <length> status-width <=> view.status-width;
     callback tool-clicked <=> view.tool-clicked;
     callback picked <=> view.picked;
     callback open-clicked <=> view.open-clicked;

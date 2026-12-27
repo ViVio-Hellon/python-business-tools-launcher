@@ -71,7 +71,7 @@ jobs:
           $before = @((Get-FileHash $info.db).Hash, (Get-FileHash $info.master).Hash)
           $trial = "$env:RUNNER_TEMP\trial"
           $p = Start-Process -FilePath rust\target\release\launcher.exe -ArgumentList @("--trial", "--local", "`"$($info.local)`"", "--home", "`"$($info.home)`"", "--trial-dir", "`"$trial`"") -PassThru
-          Start-Sleep -Seconds 8
+          Start-Sleep -Seconds 15
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
           $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
@@ -81,7 +81,8 @@ jobs:
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 1
           $after = @((Get-FileHash $info.db).Hash, (Get-FileHash $info.master).Hash)
-          Write-Output "launcher alive after 8s: $alive"
+          Write-Output "launcher alive after 15s: $alive"
+          Get-ChildItem "$trial\local\logs" -Recurse -Filter *.log | ForEach-Object { Write-Output "--- $($_.Name)"; Get-Content $_.FullName -Encoding UTF8 }
           Write-Output "trial copy exists: $(Test-Path "$trial\local\data\launcher.db") $(Test-Path "$trial\share")"
           Write-Output "real db unchanged: $($before[0] -eq $after[0])"
           Write-Output "real master unchanged: $($before[1] -eq $after[1])"

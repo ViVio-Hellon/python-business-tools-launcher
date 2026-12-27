@@ -22,12 +22,17 @@ pub fn button_width(name: &str) -> f32 {
     text + 36.0 + 4.0
 }
 
-/// 右側 (状態表示 312 + 操作。すべて出た状態) と余白の幅 (論理の画素)
-pub const FIXED_WIDTH: f32 = 312.0 + 8.0 + 300.0 + 12.0;
+/// 状態表示の幅 (論理の画素)。いつもは 300 (Python 版と同じ)。狭い画面 (大きい拡大率) では縮める
+pub fn status_width(screen_logical_width: f32) -> f32 {
+    if screen_logical_width >= 1200.0 { 300.0 } else if screen_logical_width >= 900.0 { 220.0 } else { 150.0 }
+}
+
+/// 右側の操作 (ツール停止・詳細・設定・版・終了。すべて出た状態) と余白の幅 (論理の画素)
+pub const RIGHT_WIDTH: f32 = 8.0 + 330.0 + 12.0 + 12.0;
 
 /// 画面の幅 (論理の画素) に収まる、ボタンに並べるツールの数。収まらないぶんは［▼］へ (▼ の幅も取る)
 pub fn tools_that_fit(names: &[String], screen_logical_width: f32) -> usize {
-    let budget = screen_logical_width - SCREEN_MARGIN as f32 - FIXED_WIDTH;
+    let budget = screen_logical_width - SCREEN_MARGIN as f32 - RIGHT_WIDTH - status_width(screen_logical_width) - 12.0;
     let mut used = 0.0;
     for (i, n) in names.iter().enumerate() {
         let w = button_width(n);

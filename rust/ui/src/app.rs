@@ -244,6 +244,8 @@ pub fn run(opts: Options) -> Result<(), String> {
 }
 
 fn run_inner(p: Placement, opts: Options) -> Result<(), String> {
+    let early = Trace::new(&p.logs_dir(), "", VERSION);
+    early.log("INFO", "start", &format!("起動します: ホーム {} / ローカル {} / 試し {} / 共有につながらない {}", p.home.display(), p.local.display(), opts.trial, opts.offline));
     let s = Settings::open(&p.settings_db()).map_err(|e| format!("設定DB を開けません: {e}"))?;
     let _ = s.backup(&p);
     let dist = distribution::load_settings(&p.distribution_settings()).unwrap_or_default();
@@ -286,9 +288,12 @@ fn run_inner(p: Placement, opts: Options) -> Result<(), String> {
         }
     }
     wire_bar(&app, &bar);
+    app.borrow().trace.log("INFO", "start", &format!("マスタ: {} / ツール {} 個", app.borrow().last_sync.describe(), app.borrow().tools.len()));
     adopt_running(&app);
+    app.borrow().trace.log("INFO", "start", "引き継ぎを確かめました");
     refresh_bar(&app);
     bar.show().map_err(|e| e.to_string())?;
+    app.borrow().trace.log("INFO", "start", "バーを出しました");
     native::hide_from_taskbar(bar.window());
     place_bar(&app, true);
     let _timers = start_timers(&app);
@@ -354,6 +359,7 @@ pub fn refresh_bar(app: &Shared) {
         let (_, _, ww, _) = screen::work_area();
         let names: Vec<String> = all.iter().map(|t| t.name.to_string()).collect();
         let fit = screen::tools_that_fit(&names, ww as f32 / scale);
+        bar.set_status_width(screen::status_width(ww as f32 / scale));
         bar.set_tools(model(all[..fit.min(all.len())].to_vec()));
         bar.set_hidden_tools(model(all[fit.min(all.len())..].to_vec()));
     }
@@ -413,7 +419,11 @@ pub fn place_bar(app: &Shared, force: bool) {
     let area = screen::work_area();
     let scale = bar.window().scale_factor();
     let outer = native::outer_height(bar.window());
-    let (x, y) = screen::anchor_position(&anchor, size.width as i32, outer.max(size.height as i32), area, (BOTTOM_MARGIN as f32 * scale) as i32 - BOTTOM_MARGIN, (EDGE_MARGIN as f32 * scale) as i32);
+    let (mut x, mut y) = screen::anchor_position(&anchor, size.width as i32, outer.max(size.height as i32), area, (BOTTOM_MARGIN as f32 * scale) as i32 - BOTTOM_MARGIN, (EDGE_MARGIN as f32 * scale) as i32);
+    // 画面の外に出さない (右端の版と終了がいつも見える)
+    x = x.clamp(area.0, (area.0 + area.2 - size.width as i32).max(area.0));
+    y = y.clamp(area.1, (area.1 + area.3 - outer).max(area.1));
+    a.trace.log("INFO", "bar", &format!("バーを置きました: {anchor} ({x}, {y}) 大きさ {}x{} 作業領域 {:?} 拡大率 {scale}", size.width, size.height, area));
     bar.window().set_position(slint::PhysicalPosition::new(x, y));
     a.last_place = Some((x, y));
 }
