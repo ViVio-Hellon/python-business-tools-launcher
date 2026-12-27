@@ -3,7 +3,7 @@
 #   powershell -File ui_drive.ps1 -Exe <launcher.exe> -Local <本物の代わりの local> -Home <本物の代わりの home>
 #                                 -Trial <試しのフォルダー> -Out <結果の JSON> -Shots <画像のフォルダー> -Tools <ツールの JSON>
 # Windows PowerShell 5.1 で動く (BOM 付き UTF-8)。
-param([string]$Exe, [string]$Local, [string]$HomeDir, [string]$Trial, [string]$Out, [string]$Shots, [string]$ToolsJson)
+param([string]$Exe, [string]$Local, [string]$HomeDir, [string]$Trial, [string]$Out, [string]$Shots, [string]$ToolsFile)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -60,7 +60,7 @@ function Until($block, $seconds = 60) {
   while ((Get-Date) -lt $end) { if (& $block) { return $true }; Start-Sleep -Milliseconds 400 }
   return $false
 }
-$tools = $ToolsJson | ConvertFrom-Json
+$tools = [IO.File]::ReadAllText($ToolsFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
 $daily = $tools[0]; $stock = $tools[1]
 $r = [ordered]@{}
 $env:BTL_TRIAL_NO_RESTART = "1"

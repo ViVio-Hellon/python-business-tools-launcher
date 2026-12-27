@@ -62,8 +62,9 @@ jobs:
           $cfg = @{ browser = @{ preferred = @(); extra_paths = @($fake) } } | ConvertTo-Json -Depth 4
           [IO.File]::WriteAllText("$trial\home\config\launcher.json", $cfg)
           $env:BTL_FAKE_BROWSER_LOG = "$env:RUNNER_TEMP\fake_browser.log"
-          $tools = ($info.tools | ConvertTo-Json -Compress)
-          powershell -NoProfile -ExecutionPolicy Bypass -File rust\compat\ui_drive.ps1 -Exe (Resolve-Path rust\target\release\launcher.exe).Path -Local $info.local -HomeDir $info.home -Trial $trial -Out "$env:RUNNER_TEMP\rs_ui.json" -Shots screens\e2e -ToolsJson $tools
+          $toolsFile = "$env:RUNNER_TEMP\tools.json"
+          [IO.File]::WriteAllText($toolsFile, ($info.tools | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding $false))
+          powershell -NoProfile -ExecutionPolicy Bypass -File rust\compat\ui_drive.ps1 -Exe (Resolve-Path rust\target\release\launcher.exe).Path -Local $info.local -HomeDir $info.home -Trial $trial -Out "$env:RUNNER_TEMP\rs_ui.json" -Shots screens\e2e -ToolsFile $toolsFile
           if ($LASTEXITCODE -ne 0) { throw "ui_drive failed" }
           $after = @((Get-FileHash $info.db).Hash, (Get-FileHash $info.master).Hash)
           Write-Output "real db unchanged: $($before[0] -eq $after[0]) / real master unchanged: $($before[1] -eq $after[1])"

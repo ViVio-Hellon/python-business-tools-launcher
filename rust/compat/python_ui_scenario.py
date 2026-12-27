@@ -62,7 +62,10 @@ def main() -> int:
 
     # 1. 起動
     bar.on_select("sample.daily")
-    r["start_ok"] = pump(lambda: health_pid(daily["port"]) != 0 and "sample.daily" in manager.running)
+    def started(spec, app_id):
+        return (health_pid(spec["port"]) != 0 and app_id in manager.running
+                and app_id not in manager.status.starting_ids)
+    r["start_ok"] = pump(lambda: started(daily, "sample.daily"))
     pid = health_pid(daily["port"])
     # 2. もう一度押す: 二重に起動しない
     bar.on_select("sample.daily")
@@ -75,7 +78,8 @@ def main() -> int:
     r["stop_ok"] = pump(lambda: health_pid(daily["port"]) == 0 and "sample.daily" not in manager.running, 60)
     # 4. 処理中で断られる → 強制終了
     bar.on_select("sample.stock")
-    pump(lambda: health_pid(stock["port"]) != 0 and "sample.stock" in manager.running)
+    r["busy_started"] = pump(lambda: started(stock, "sample.stock"))
+    pump(lambda: False, 1)
     asked.clear()
     bar.on_stop_tool()
     r["busy_refused"] = pump(lambda: any("強制終了" in a for a in asked), 60)
