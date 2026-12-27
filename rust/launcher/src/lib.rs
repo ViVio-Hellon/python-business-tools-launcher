@@ -17,6 +17,7 @@ pub mod placement;
 pub mod process;
 pub mod runstate;
 pub mod settings;
+pub mod tools;
 pub mod trace;
 
 use std::fmt;

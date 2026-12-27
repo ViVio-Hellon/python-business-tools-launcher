@@ -71,29 +71,35 @@ fn run(p: &Placement, command: &str, rest: &[String]) -> launcher::Result<()> {
             let s = Settings::open(&p.settings_db())?;
             let t = tool(&s, rest.first())?;
             let timeout = value("--timeout").and_then(|v| v.parse().ok()).map(Duration::from_secs).unwrap_or(legacy::START_TIMEOUT);
-            let o = legacy::start(p, &trace_for(p, &s), &t, timeout)?;
-            println!("{}", json!({"ok": o.ok, "adopted": o.adopted, "pid": o.pid, "launch_pid": o.launch_pid,
-                                  "url": o.url, "message": o.message, "elapsed": o.elapsed}));
+            let o = launcher::tools::start(p, &trace_for(p, &s), &t, timeout)?;
+            println!("{}", json!({"ok": o.ok, "adopted": o.adopted, "pid": o.pid, "url": o.url, "message": o.message,
+                                  "contract": t.contract.as_str()}));
             if !o.ok { std::process::exit(2); }
         }
         "status" => {
             let s = Settings::open(&p.settings_db())?;
             let t = tool(&s, rest.first())?;
-            let records = launcher::runstate::read_all(&p.running_state());
-            let c = legacy::check(&t, records.get(&t.app_id));
-            println!("{}", json!({"state": state_name(c.state), "alive": c.alive(), "note": c.note, "url": c.url, "pid": c.pid}));
+            if t.contract == launcher::settings::Contract::V1 {
+                let st = launcher::contract::status(&launcher::contract::Spec::from_tool(&t));
+                println!("{}", json!({"state": st.state, "alive": st.usable(), "code": st.code, "url": st.url, "pid": st.pid, "note": st.message}));
+            } else {
+                let records = launcher::runstate::read_all(&p.running_state());
+                let c = legacy::check(&t, records.get(&t.app_id));
+                println!("{}", json!({"state": state_name(c.state), "alive": c.alive(), "note": c.note, "url": c.url, "pid": c.pid}));
+            }
         }
         "stop" => {
             let s = Settings::open(&p.settings_db())?;
             let t = tool(&s, rest.first())?;
-            let o = legacy::stop(p, &trace_for(p, &s), &t, flag("--force"))?;
-            println!("{}", json!({"stopped": o.stopped, "refused": o.refused, "method": o.method, "message": o.message}));
+            let o = launcher::tools::stop(p, &trace_for(p, &s), &t, flag("--force"))?;
+            println!("{}", json!({"stopped": o.stopped, "refused": o.refused, "failed": o.failed, "message": o.reason,
+                                  "method": o.method}));
         }
         "adopt" => {
             let s = Settings::open(&p.settings_db())?;
             let tools = s.all_tools(true)?;
-            let a = legacy::adopt(p, &tools)?;
-            let list: Vec<_> = a.iter().map(|x| json!({"app_id": x.app_id, "state": state_name(x.check.state), "pid": x.check.pid})).collect();
+            let found = launcher::tools::adopt(p, &tools)?;
+            let list: Vec<_> = found.iter().map(|id| json!({"app_id": id})).collect();
             println!("{}", json!({"adopted": list}));
         }
         "list" => {
