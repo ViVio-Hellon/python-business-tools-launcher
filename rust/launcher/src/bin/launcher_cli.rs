@@ -2,10 +2,17 @@
 //!
 //!   launcher-cli --home <ホーム> [--local <ローカル>] list
 //!   launcher-cli --home <ホーム> [--local <ローカル>] check
+//!   launcher-cli … start <app_id> [--timeout 秒]   起動して準備が終わるまで待つ (JSON を出す)
+//!   launcher-cli … status <app_id>                 起動確認 (JSON)
+//!   launcher-cli … stop <app_id> [--force]         止める (JSON)
+//!   launcher-cli … adopt                           動いているツールを引き継ぐ (JSON)
 use std::path::PathBuf;
+use std::time::Duration;
 
 use launcher::placement::Placement;
-use launcher::{distribution, settings::Settings};
+use launcher::trace::Trace;
+use launcher::{distribution, legacy, settings::Settings};
+use serde_json::json;
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -31,8 +38,62 @@ fn main() {
     std::process::exit(code);
 }
 
-fn run(p: &Placement, command: &str, _rest: &[String]) -> launcher::Result<()> {
+fn trace_for(p: &Placement, s: &Settings) -> Trace {
+    let mut dir = s.get_pc_setting("log_dir").unwrap_or_default();
+    if dir.trim().is_empty() {
+        dir = distribution::load_settings(&p.distribution_settings()).map(|d| d.log_dir).unwrap_or_default();
+    }
+    Trace::new(&p.logs_dir(), &dir, launcher::VERSION)
+}
+
+fn tool(s: &Settings, app_id: Option<&String>) -> launcher::Result<launcher::settings::Tool> {
+    let id = app_id.ok_or_else(|| launcher::Error::Invalid("アプリIDを指定してください".into()))?;
+    s.get(id)?.ok_or_else(|| launcher::Error::Invalid(format!("登録されていないツールです: {id}")))
+}
+
+fn state_name(st: legacy::State) -> &'static str {
+    match st {
+        legacy::State::Ready => "ready",
+        legacy::State::Starting => "starting",
+        legacy::State::Stopped => "stopped",
+        legacy::State::Other => "other",
+        legacy::State::Unknown => "unknown",
+    }
+}
+
+fn run(p: &Placement, command: &str, rest: &[String]) -> launcher::Result<()> {
+    let flag = |name: &str| rest.iter().any(|a| a == name);
+    let value = |name: &str| rest.iter().position(|a| a == name).and_then(|i| rest.get(i + 1)).cloned();
     match command {
+        "start" => {
+            let s = Settings::open(&p.settings_db())?;
+            let t = tool(&s, rest.first())?;
+            let timeout = value("--timeout").and_then(|v| v.parse().ok()).map(Duration::from_secs).unwrap_or(legacy::START_TIMEOUT);
+            let o = legacy::start(p, &trace_for(p, &s), &t, timeout)?;
+            println!("{}", json!({"ok": o.ok, "adopted": o.adopted, "pid": o.pid, "launch_pid": o.launch_pid,
+                                  "url": o.url, "message": o.message, "elapsed": o.elapsed}));
+            if !o.ok { std::process::exit(2); }
+        }
+        "status" => {
+            let s = Settings::open(&p.settings_db())?;
+            let t = tool(&s, rest.first())?;
+            let records = launcher::runstate::read_all(&p.running_state());
+            let c = legacy::check(&t, records.get(&t.app_id));
+            println!("{}", json!({"state": state_name(c.state), "alive": c.alive(), "note": c.note, "url": c.url, "pid": c.pid}));
+        }
+        "stop" => {
+            let s = Settings::open(&p.settings_db())?;
+            let t = tool(&s, rest.first())?;
+            let o = legacy::stop(p, &trace_for(p, &s), &t, flag("--force"))?;
+            println!("{}", json!({"stopped": o.stopped, "refused": o.refused, "method": o.method, "message": o.message}));
+        }
+        "adopt" => {
+            let s = Settings::open(&p.settings_db())?;
+            let tools = s.all_tools(true)?;
+            let a = legacy::adopt(p, &tools)?;
+            let list: Vec<_> = a.iter().map(|x| json!({"app_id": x.app_id, "state": state_name(x.check.state), "pid": x.check.pid})).collect();
+            println!("{}", json!({"adopted": list}));
+        }
         "list" => {
             let s = Settings::open_read_only(&p.settings_db())?;
             for t in s.all_tools(true)? {

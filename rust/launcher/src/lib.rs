@@ -9,8 +9,12 @@
 //! Python 版 (リポジトリ直下) は切り替えが終わるまで残す。データは同じファイルを同じ形で使う。
 
 pub mod distribution;
+pub mod http;
+pub mod legacy;
 pub mod master;
 pub mod placement;
+pub mod process;
+pub mod runstate;
 pub mod settings;
 pub mod trace;
 
