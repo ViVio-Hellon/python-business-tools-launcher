@@ -8,7 +8,7 @@
 すべて一時フォルダーの中で行う (本物の設定DB・共有のマスタには触らない)。ブラウザーは開かない。
 
     python compare_legacy.py <launcher-cli の道>
-終了コード 0 = すべて同じ、1 = 違いがあった (違いを標準出力に書く)
+終了コード 0 = すべての項目で両方とも「はい」、1 = 違いか、両方だめな項目があった
 """
 from __future__ import annotations
 
@@ -232,9 +232,11 @@ def main(cli: str) -> int:
     same("引き継ぎ: 相手の起動したツールを見つける", py_found, rs_found)
     same("引き継ぎ: 引き継いだツールを止められる", p_stop["stopped"] and gone2, r_stop.get("stopped") and gone1)
 
-    differ = [(n, a, b) for n, a, b in results if bool(a) != bool(b)]
+    # 各項目は「〜できた」の形。**両方とも「はい」のときだけ合格** (両方とも失敗して「同じ」を合格にしない)
+    differ = [(n, a, b) for n, a, b in results if not (bool(a) and bool(b))]
     for name, a, b in results:
-        print(f"{'同じ' if bool(a) == bool(b) else '違う'}  {name}: Python={bool(a)} Rust={bool(b)}")
+        mark = "合格" if bool(a) and bool(b) else ("違う" if bool(a) != bool(b) else "両方だめ")
+        print(f"{mark}  {name}: Python={bool(a)} Rust={bool(b)}")
     print(json.dumps({"total": len(results), "differ": len(differ)}, ensure_ascii=False))
     return 1 if differ else 0
 

@@ -55,6 +55,14 @@ jobs:
           cargo test --locked -- --test-threads=4
           if ($LASTEXITCODE -ne 0) { throw "tests failed" }
 
+      - name: Compare legacy start/stop/adopt with the Python launcher (C2)
+        timeout-minutes: 10
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          python compat\compare_legacy.py target\debug\launcher-cli.exe
+          if ($LASTEXITCODE -ne 0) { throw "differs from the Python launcher" }
+
       - name: Real settings are untouched
         run: |
           $real = Join-Path $env:LOCALAPPDATA 'BusinessToolsLauncher'

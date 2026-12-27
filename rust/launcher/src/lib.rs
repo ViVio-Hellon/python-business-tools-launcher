@@ -8,6 +8,7 @@
 //!
 //! Python 版 (リポジトリ直下) は切り替えが終わるまで残す。データは同じファイルを同じ形で使う。
 
+pub mod contract;
 pub mod distribution;
 pub mod http;
 pub mod legacy;
