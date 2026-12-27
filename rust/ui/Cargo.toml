@@ -1,0 +1,36 @@
+[package]
+name = "launcher-ui"
+version = "2.0.0-alpha.1"
+edition = "2021"
+publish = false
+description = "業務ツール統合ランチャー Rust 版の画面 (C5)。Slint 1.19.1 (Royalty-free License 2.0)"
+license = "LicenseRef-Proprietary"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "launcher-ui-sample"
+path = "src/bin/sample.rs"
+
+[dependencies]
+# Slint は Royalty-free License 2.0 で使う (AboutSlint をバージョン情報に出す)
+slint = { version = "=1.19.1", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-femtovg",
+    "renderer-software",
+    "software-renderer-systemfonts",
+    "raw-window-handle-06",
+    "accessibility",
+] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+png = "0.17"
+
+[build-dependencies]
+slint-build = "=1.19.1"

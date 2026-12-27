@@ -1,0 +1,4 @@
+//! 業務ツール統合ランチャー Rust 版の画面 (C5)。Slint の部品と、見本のデータ。
+slint::include_modules!();
+
+pub mod sample;

@@ -30,6 +30,37 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
         run: python rust\compat\python_screens.py screens\python
+      - name: Rust toolchain
+        run: rustup show
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            rust/target
+          key: ui-screens-${{ hashFiles('rust/Cargo.lock') }}
+      - name: Build Slint screens
+        working-directory: rust
+        run: cargo build -p launcher-ui --bin launcher-ui-sample
+      - name: Slint screens
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force screens\rust | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Shot($path) {
+            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+            $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+          }
+          foreach ($mode in "bar-idle", "bar-running", "progress", "settings-tools", "settings-pcs", "settings-with-bar") {
+            $p = Start-Process -FilePath rust\target\debug\launcher-ui-sample.exe -ArgumentList $mode -PassThru
+            Start-Sleep -Seconds 5
+            Shot "screens\rust\$mode.png"
+            Stop-Process -Id $p.Id -Force
+            Start-Sleep -Seconds 1
+            Write-Output "shot $mode"
+          }
       - name: Print screenshots as base64 (artifact storage is not reachable from the review session)
         if: always()
         shell: pwsh

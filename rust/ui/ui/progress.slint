@@ -1,0 +1,105 @@
+// 起動中の窓。Python 版 (launcher/ui/progress_window.py) と同じ並び:
+//   題 (太字) / 手順の行 (✓ 済み・▶ いま・・ まだ) / 動き続ける帯 / 経過時間 … [隠す]
+import { Theme } from "theme.slint";
+import { FlatButton } from "widgets.slint";
+
+export struct Step {
+    label: string,
+    state: string,   // "done" / "active" / "pending"
+}
+
+export component ProgressView inherits Rectangle {
+    in property <string> heading: "日報入力を起動しています";
+    in property <[Step]> steps;
+    in property <string> note;       // いまの手順の補足 (橙)
+    in property <string> elapsed: "0秒";
+    callback hide-clicked();
+    background: Theme.bg;
+    width: 400px;
+
+    VerticalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 16px;
+        padding-bottom: 14px;
+        spacing: 0px;
+        Text {
+            text: root.heading;
+            color: Theme.fg;
+            font-weight: 700;
+            font-size: Theme.font-size;
+        }
+        Rectangle { height: 8px; }
+        for s in root.steps: VerticalLayout {
+            padding-top: 1px;
+            padding-bottom: 1px;
+            HorizontalLayout {
+                spacing: 4px;
+                Text {
+                    width: 22px;
+                    text: s.state == "done" ? "✓" : s.state == "active" ? "▶" : "・";
+                    color: s.state == "done" ? #4caf82 : s.state == "active" ? #d79b00 : Theme.muted;
+                    font-weight: 700;
+                    font-size: Theme.font-size;
+                }
+                Text {
+                    text: s.label;
+                    color: s.state == "pending" ? Theme.muted : Theme.fg;
+                    font-weight: s.state == "active" ? 700 : 400;
+                    font-size: Theme.font-size;
+                }
+            }
+            if s.state == "active" && root.note != "": HorizontalLayout {
+                padding-left: 26px;
+                Text {
+                text: root.note;
+                color: #d79b00;
+                font-size: Theme.font-size-small;
+                }
+            }
+        }
+        Rectangle { height: 12px; }
+        // 動き続ける帯 (終わりの見えない待ち)
+        Rectangle {
+            height: 8px;
+            background: #2c3644;
+            clip: true;
+            Rectangle {
+                width: parent.width * 0.3;
+                height: parent.height;
+                x: (parent.width * 1.3) * mod(animation-tick() / 1.6s, 1.0) - parent.width * 0.3;
+                background: #3d8bd9;
+            }
+        }
+        Rectangle { height: 6px; }
+        HorizontalLayout {
+            Text {
+                text: root.elapsed;
+                color: Theme.muted;
+                font-size: Theme.font-size-small;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            FlatButton {
+                text: "隠す";
+                text-color: Theme.muted;
+                font-size: Theme.font-size-small;
+                pad-y: 3px;
+                clicked => { root.hide-clicked(); }
+            }
+        }
+    }
+}
+
+export component ProgressWindow inherits Window {
+    title: "起動しています";
+    always-on-top: true;
+    default-font-family: Theme.font;
+    background: Theme.bg;
+    in property <string> heading <=> view.heading;
+    in property <[Step]> steps <=> view.steps;
+    in property <string> note <=> view.note;
+    in property <string> elapsed <=> view.elapsed;
+    callback hide-clicked <=> view.hide-clicked;
+    view := ProgressView { }
+}

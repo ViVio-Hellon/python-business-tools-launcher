@@ -1,0 +1,138 @@
+// ランチャーバー。並びと色は Python 版 (launcher/ui/bar.py) と同じ:
+//   [ツールのボタン …][▼]  ● 状態の文        [ツール停止][詳細][設定] 版 [終了]
+import { Theme } from "theme.slint";
+import { FlatButton } from "widgets.slint";
+
+export struct BarTool {
+    app-id: string,
+    name: string,
+    // "idle" / "running" / "busy" (起動・停止の最中) / "unset" (起動ファイル未設定) / "blocked" (更新中)
+    state: string,
+}
+
+export component BarView inherits Rectangle {
+    in property <[BarTool]> tools;
+    in property <bool> overflow: false;          // 入りきらないツールがある (▼ を出す)
+    in property <string> state: "idle";          // 状態のランプの色
+    in property <string> status-text: "起動していません";
+    in property <bool> can-stop: false;          // 動いているときだけ［ツール停止］
+    in property <bool> has-detail: false;        // 読んでほしい案内があるときだけ［詳細 ！］
+    in property <string> version: "v2.0.0";
+    callback tool-clicked(string);
+    callback overflow-clicked();
+    callback stop-clicked();
+    callback detail-clicked();
+    callback settings-clicked();
+    callback version-clicked();
+    callback quit-clicked();
+    background: Theme.bg;
+
+    HorizontalLayout {
+        padding: 6px;
+        spacing: 0px;
+        // --- ツールのボタン ---
+        HorizontalLayout {
+            spacing: 4px;
+            for t in root.tools: FlatButton {
+                text: (t.state == "running" ? "● " : "") + t.name + (t.state == "blocked" ? " (更新中)" : "");
+                base: t.state == "running" ? Theme.tool-running
+                    : t.state == "busy" ? Theme.tool-busy
+                    : t.state == "unset" ? Theme.tool-unset
+                    : Theme.tool-bg;
+                hover: t.state == "running" ? Theme.tool-running-hover : Theme.tool-hover;
+                text-color: t.state == "unset" ? Theme.tool-unset-fg : Theme.fg;
+                bold: true;
+                font-size: Theme.font-size-tool;
+                pad-x: 18px;
+                pad-y: 8px;
+                clicked => { root.tool-clicked(t.app-id); }
+            }
+            if root.overflow: FlatButton {
+                text: "▼";
+                base: Theme.tool-bg;
+                hover: Theme.tool-hover;
+                bold: true;
+                font-size: Theme.font-size-tool;
+                pad-x: 10px;
+                pad-y: 8px;
+                clicked => { root.overflow-clicked(); }
+            }
+        }
+        // --- 状態表示 (幅を決める。収まらない文は … で切る) ---
+        HorizontalLayout {
+            padding-left: 12px;
+            width: 300px + 12px;
+            spacing: 6px;
+            alignment: start;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: root.state == "running" ? Theme.state-running
+                        : root.state == "starting" || root.state == "stopping" ? Theme.state-starting
+                        : root.state == "error" ? Theme.state-error : Theme.state-idle;
+                }
+            }
+            Text {
+                text: root.status-text;
+                color: Theme.fg;
+                font-weight: 700;
+                font-size: Theme.font-size;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        // --- 右側の操作 ---
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: end;
+            if root.can-stop: FlatButton {
+                text: "ツール停止"; base: Theme.util-bg; text-color: Theme.util-fg; font-size: Theme.font-size-small;
+                clicked => { root.stop-clicked(); }
+            }
+            if root.has-detail: FlatButton {
+                text: "詳細 ！"; base: Theme.attention-bg; text-color: Theme.fg; font-size: Theme.font-size-small;
+                clicked => { root.detail-clicked(); }
+            }
+            FlatButton {
+                text: "設定"; base: Theme.util-bg; text-color: Theme.util-fg; font-size: Theme.font-size-small;
+                clicked => { root.settings-clicked(); }
+            }
+            FlatButton {
+                text: root.version; base: Theme.bg; hover: Theme.util-bg; text-color: Theme.muted;
+                font-size: Theme.font-size-small; pad-x: 8px;
+                clicked => { root.version-clicked(); }
+            }
+            FlatButton {
+                text: "終了"; base: Theme.util-bg; text-color: Theme.util-fg; font-size: Theme.font-size-small;
+                clicked => { root.quit-clicked(); }
+            }
+        }
+    }
+}
+
+export component BarWindow inherits Window {
+    in property <string> window-title: "業務ツール統合ランチャー v2.0.0";
+    title: root.window-title;
+    always-on-top: true;
+    default-font-family: Theme.font;
+    background: Theme.bg;
+    in property <[BarTool]> tools <=> view.tools;
+    in property <bool> overflow <=> view.overflow;
+    in property <string> state <=> view.state;
+    in property <string> status-text <=> view.status-text;
+    in property <bool> can-stop <=> view.can-stop;
+    in property <bool> has-detail <=> view.has-detail;
+    in property <string> version <=> view.version;
+    callback tool-clicked <=> view.tool-clicked;
+    callback stop-clicked <=> view.stop-clicked;
+    callback detail-clicked <=> view.detail-clicked;
+    callback settings-clicked <=> view.settings-clicked;
+    callback version-clicked <=> view.version-clicked;
+    callback quit-clicked <=> view.quit-clicked;
+    view := BarView { }
+}

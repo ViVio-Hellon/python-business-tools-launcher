@@ -1,0 +1,44 @@
+// 色と文字。いまの Python 版 (launcher/ui/theme.py) と同じ値にそろえる (使う人が覚え直さなくて済むように)
+export global Theme {
+    out property <color> bg: #1b222c;            // バーの地色
+    out property <color> fg: #f2f5f8;
+    out property <color> muted: #b3bfcb;          // 補足の文字
+    // ツールのボタン
+    out property <color> tool-bg: #3b4757;
+    out property <color> tool-hover: #4b5a6d;
+    out property <color> tool-running: #23845a;
+    out property <color> tool-running-hover: #2c9c6b;
+    out property <color> tool-busy: #a87708;
+    out property <color> tool-unset: #4a3b2a;
+    out property <color> tool-unset-fg: #e0cdb2;
+    // 設定・終了などの操作
+    out property <color> util-bg: #262f3b;
+    out property <color> util-fg: #d0d9e2;
+    out property <color> attention-bg: #8a5a00;
+    out property <color> button-bg: #2c3644;
+    out property <color> button-hover: #3a4757;
+    out property <color> save-bg: #23845a;
+    // 設定画面
+    out property <color> panel: #2c3644;          // ツール一覧・表の地
+    out property <color> panel-selected: #3a4757;
+    out property <color> nav-selected: #2c3644;
+    out property <color> input-bg: #ffffff;
+    out property <color> input-fg: #111111;
+    out property <color> ok: #4fd18e;
+    out property <color> hint: #e0a400;
+    // 状態の色
+    out property <color> state-idle: #b3bfcb;
+    out property <color> state-starting: #e0a400;
+    out property <color> state-running: #4fd18e;
+    out property <color> state-error: #ff7b72;
+    // チェック欄。**空の欄も、暗い地ではっきり見える枠にする** (C5 の指示 2)
+    out property <color> check-on: #2fa36b;
+    out property <color> check-on-dim: #4f7f68;
+    out property <color> check-off-fill: #10151c;
+    out property <color> check-off-border: #dfe6ee;
+    out property <color> check-off-border-dim: #7d8a98;
+    out property <string> font: "Yu Gothic UI";
+    out property <length> font-size: 13px;        // 10pt (96dpi)
+    out property <length> font-size-small: 12px;  // 9pt
+    out property <length> font-size-tool: 15px;   // 11pt 太字
+}

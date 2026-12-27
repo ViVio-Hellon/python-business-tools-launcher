@@ -1,0 +1,77 @@
+import { Theme } from "theme.slint";
+
+// 平らなボタン (Python 版の tk.Button relief=flat と同じ見た目)
+export component FlatButton inherits Rectangle {
+    in property <string> text;
+    in property <color> base: Theme.button-bg;
+    in property <color> hover: Theme.button-hover;
+    in property <color> text-color: Theme.fg;
+    in property <bool> bold: false;
+    in property <length> font-size: Theme.font-size;
+    in property <length> pad-x: 12px;
+    in property <length> pad-y: 5px;
+    in property <bool> enabled: true;
+    callback clicked();
+    background: touch.has-hover && root.enabled ? root.hover : root.base;
+    min-width: label.preferred-width + 2 * root.pad-x;
+    min-height: label.preferred-height + 2 * root.pad-y;
+    label := Text {
+        text: root.text;
+        color: root.enabled ? root.text-color : Theme.muted;
+        font-weight: root.bold ? 700 : 400;
+        font-size: root.font-size;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { if (root.enabled) { root.clicked(); } }
+    }
+}
+
+// 大きめのチェック (Python 版の _Check と同じ 20px)。空の欄は明るい枠ではっきり見せる
+export component BigCheck inherits Rectangle {
+    in-out property <bool> checked;
+    in property <bool> dim: false;
+    callback toggled();
+    width: 20px;
+    height: 20px;
+    border-radius: 3px;
+    background: root.checked ? (root.dim ? Theme.check-on-dim : Theme.check-on) : Theme.check-off-fill;
+    border-width: root.checked ? 0px : 2px;
+    border-color: touch.has-hover ? Theme.fg : (root.dim ? Theme.check-off-border-dim : Theme.check-off-border);
+    if root.checked: Text {
+        text: "✓";
+        color: white;
+        font-size: 15px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.checked = !root.checked; root.toggled(); }
+    }
+}
+
+// 白い1行の入力欄 (Python 版の tk.Entry と同じ白地)。日本語入力は Slint の TextInput が受ける
+export component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <length> field-width: 160px;
+    background: Theme.input-bg;
+    border-width: 1px;
+    border-color: input.has-focus ? #3b82f6 : #8a96a3;
+    preferred-width: root.field-width;
+    min-width: root.field-width;
+    height: 24px;
+    clip: true;
+    input := TextInput {
+        x: 4px;
+        width: parent.width - 8px;
+        text <=> root.text;
+        color: Theme.input-fg;
+        font-size: Theme.font-size;
+        vertical-alignment: center;
+        single-line: true;
+    }
+}
