@@ -58,6 +58,9 @@ export component BigCheck inherits Rectangle {
 export component Field inherits Rectangle {
     in-out property <string> text;
     in property <length> field-width: 160px;
+    in property <bool> password: false;
+    callback edited();
+    callback accepted();
     background: Theme.input-bg;
     border-width: 1px;
     border-color: input.has-focus ? #3b82f6 : #8a96a3;
@@ -73,5 +76,9 @@ export component Field inherits Rectangle {
         font-size: Theme.font-size;
         vertical-alignment: center;
         single-line: true;
+        input-type: root.password ? InputType.password : InputType.text;
+        edited => { root.edited(); }
+        accepted => { root.accepted(); }
     }
+    forward-focus: input;
 }

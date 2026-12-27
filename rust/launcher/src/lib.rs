@@ -13,6 +13,7 @@ pub mod contract;
 pub mod deploy;
 pub mod distribution;
 pub mod fleet;
+pub mod guard;
 pub mod http;
 pub mod legacy;
 pub mod master;

@@ -1,0 +1,200 @@
+// 小さな窓。Python 版 (password.py・record_viewer.py・version_dialog.py・settings_dialog.py の更新の窓・
+// messagebox) と同じ働き。どれもバー (か設定画面) の子の窓にする (Rust 側で持ち主を決める)
+import { Theme } from "theme.slint";
+import { FlatButton, Field } from "widgets.slint";
+import { AboutSlint, ScrollView, TextEdit } from "std-widgets.slint";
+
+// 確かめ・知らせ。buttons は左から (いちばん右が既定)
+export component MessageWindow inherits Window {
+    in property <string> heading;
+    in property <string> message;
+    in property <[string]> buttons: ["OK"];
+    in property <int> danger: -1;          // 赤くするボタン (消す・強制終了)
+    callback answered(int);
+    title: root.heading;
+    default-font-family: Theme.font;
+    background: Theme.bg;
+    always-on-top: true;
+    min-width: 380px;
+    max-width: 560px;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 14px;
+        Text { text: root.message; color: Theme.fg; font-size: Theme.font-size; wrap: word-wrap; min-width: 340px; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            for b[i] in root.buttons: FlatButton {
+                text: b;
+                base: i == root.danger ? #9b2c2c : i == root.buttons.length - 1 ? Theme.save-bg : Theme.button-bg;
+                hover: i == root.danger ? #b83a3a : i == root.buttons.length - 1 ? #2c9c6b : Theme.button-hover;
+                bold: i == root.buttons.length - 1;
+                pad-x: 18px;
+                clicked => { root.answered(i); }
+            }
+        }
+    }
+}
+
+// 管理者パスワードを聞く (1回だけ聞く)
+export component PasswordWindow inherits Window {
+    in property <string> message: "［設定］を開くには、管理者パスワードを入れてください。";
+    in property <string> problem;
+    in-out property <string> value;
+    callback ok();
+    callback cancel();
+    title: "管理者パスワード";
+    default-font-family: Theme.font;
+    background: Theme.bg;
+    always-on-top: true;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 10px;
+        Text { text: root.message; color: Theme.fg; font-size: Theme.font-size; wrap: word-wrap; }
+        pw := Field { text <=> root.value; field-width: 260px; password: true; accepted => { root.ok(); } }
+        if root.problem != "": Text { text: root.problem; color: Theme.state-error; font-size: Theme.font-size-small; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            FlatButton { text: "キャンセル"; text-color: Theme.muted; pad-x: 16px; clicked => { root.cancel(); } }
+            FlatButton { text: "OK"; base: Theme.save-bg; hover: #2c9c6b; bold: true; pad-x: 22px; clicked => { root.ok(); } }
+        }
+    }
+    init => { pw.focus(); }
+}
+
+// 管理者パスワードを変える
+export component ChangePasswordWindow inherits Window {
+    in-out property <string> current;
+    in-out property <string> new1;
+    in-out property <string> new2;
+    in property <bool> ask-current: true;
+    in property <string> problem;
+    callback ok();
+    callback cancel();
+    title: "管理者パスワードを変える";
+    default-font-family: Theme.font;
+    background: Theme.bg;
+    always-on-top: true;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 8px;
+        if root.ask-current: Text { text: "いまのパスワード"; color: Theme.fg; font-size: Theme.font-size-small; }
+        if root.ask-current: Field { text <=> root.current; field-width: 260px; password: true; }
+        Text { text: "新しいパスワード (4文字以上)"; color: Theme.fg; font-size: Theme.font-size-small; }
+        Field { text <=> root.new1; field-width: 260px; password: true; }
+        Text { text: "新しいパスワード (もう一度)"; color: Theme.fg; font-size: Theme.font-size-small; }
+        Field { text <=> root.new2; field-width: 260px; password: true; accepted => { root.ok(); } }
+        if root.problem != "": Text { text: root.problem; color: Theme.state-error; font-size: Theme.font-size-small; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            FlatButton { text: "キャンセル"; text-color: Theme.muted; pad-x: 16px; clicked => { root.cancel(); } }
+            FlatButton { text: "変える"; base: Theme.save-bg; hover: #2c9c6b; bold: true; pad-x: 22px; clicked => { root.ok(); } }
+        }
+    }
+}
+
+// ［詳細］案内と障害記録を、ランチャーの中で読む
+export component DetailWindow inherits Window {
+    in property <string> detail;
+    in property <string> incident;
+    callback close-clicked();
+    title: "詳細";
+    default-font-family: Theme.font;
+    background: Theme.bg;
+    preferred-width: 720px;
+    preferred-height: 480px;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        Text { text: "案内"; color: Theme.fg; font-weight: 700; font-size: Theme.font-size; }
+        TextEdit { text: root.detail; read-only: true; wrap: word-wrap; vertical-stretch: 1; font-size: Theme.font-size-small; }
+        if root.incident != "": Text { text: "障害記録"; color: Theme.fg; font-weight: 700; font-size: Theme.font-size; }
+        if root.incident != "": TextEdit { text: root.incident; read-only: true; wrap: word-wrap; vertical-stretch: 2; font-size: Theme.font-size-small; }
+        HorizontalLayout { alignment: end; FlatButton { text: "閉じる"; pad-x: 22px; clicked => { root.close-clicked(); } } }
+    }
+}
+
+// バージョン情報 (どの版が入っていて、どの版が動いているか) と Slint の表示 (使用条件)
+export component VersionWindow inherits Window {
+    in property <string> info;
+    callback close-clicked();
+    title: "バージョン情報";
+    default-font-family: Theme.font;
+    background: Theme.bg;
+    preferred-width: 560px;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        Text { text: "業務ツール統合ランチャー"; color: Theme.fg; font-weight: 700; font-size: 15px; }
+        Text { text: root.info; color: Theme.fg; font-size: Theme.font-size-small; wrap: word-wrap; }
+        Rectangle { background: white; height: 150px; AboutSlint { } }
+        HorizontalLayout { alignment: end; FlatButton { text: "閉じる"; pad-x: 22px; clicked => { root.close-clicked(); } } }
+    }
+}
+
+export struct ReportRow {
+    who: string,
+    state: string,
+    message: string,
+    when: string,
+    can-force: bool,
+    login: string,
+    pc: string,
+}
+
+// 更新の状況 (PC ごとの返事・強制終了・読み直す・更新を終える)
+export component UpdateStatusWindow inherits Window {
+    in property <string> heading;
+    in property <string> state-text;
+    in property <string> summary;
+    in property <string> verdict;
+    in property <[ReportRow]> rows;
+    in property <bool> launcher: false;
+    callback force(string, string);
+    callback refresh();
+    callback end-update();
+    callback close-clicked();
+    title: root.heading;
+    default-font-family: Theme.font;
+    background: Theme.bg;
+    preferred-width: 720px;
+    preferred-height: 460px;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        Text { text: root.heading; color: Theme.fg; font-weight: 700; font-size: 15px; }
+        Text { text: root.state-text; color: Theme.muted; font-size: Theme.font-size-small; wrap: word-wrap; }
+        Text { text: root.summary; color: Theme.fg; font-size: Theme.font-size; wrap: word-wrap; }
+        Rectangle {
+            background: Theme.panel;
+            vertical-stretch: 1;
+            ScrollView {
+                VerticalLayout {
+                    alignment: start;
+                    for r in root.rows: HorizontalLayout {
+                        padding: 6px;
+                        spacing: 8px;
+                        Text { width: 200px; text: r.who; color: Theme.fg; font-size: Theme.font-size-small; overflow: elide; vertical-alignment: center; }
+                        Text { width: 130px; text: r.state; color: r.can-force ? Theme.hint : Theme.ok; font-size: Theme.font-size-small; vertical-alignment: center; }
+                        Text { text: r.message; color: Theme.muted; font-size: Theme.font-size-small; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                        Text { width: 120px; text: r.when; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                        if r.can-force: FlatButton { text: root.launcher ? "強制で閉じる" : "強制終了"; base: #9b2c2c; hover: #b83a3a; font-size: Theme.font-size-small; clicked => { root.force(r.login, r.pc); } }
+                    }
+                }
+            }
+        }
+        if root.verdict != "": Rectangle {
+            background: Theme.util-bg;
+            HorizontalLayout { padding: 8px; Text { text: root.verdict; color: Theme.fg; font-size: Theme.font-size; wrap: word-wrap; } }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            FlatButton { text: "読み直す"; clicked => { root.refresh(); } }
+            FlatButton { text: "更新を終える"; base: Theme.save-bg; hover: #2c9c6b; bold: true; clicked => { root.end-update(); } }
+            FlatButton { text: "閉じる"; clicked => { root.close-clicked(); } }
+        }
+    }
+}

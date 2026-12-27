@@ -1,35 +1,26 @@
 name: ui-screens
 
-# C5: screenshots of the current Python launcher (reference) and the Slint screens.
-# Temporary folders and made-up names only (PC-001 / user-01).
+# C5: screenshots of the Slint screens (made-up names only: PC-001 / user-01) at 100/125/150 %,
+# and a run of launcher.exe --trial against made-up "real" data, checking that the "real" data is not written.
 on:
   push:
     branches: [claude/web-app-foundation-spec-mtk7zk]
     paths:
-      - "rust/compat/python_screens.py"
       - "rust/ui/**"
+      - "rust/launcher/**"
+      - "rust/compat/make_trial_source.py"
       - ".github/workflows/ui-screens.yml"
   workflow_dispatch:
 
 jobs:
   screens:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Screen size
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName System.Windows.Forms
-          [System.Windows.Forms.SystemInformation]::VirtualScreen
-      - name: Python launcher screens
-        timeout-minutes: 5
-        env:
-          PYTHONIOENCODING: utf-8
-        run: python rust\compat\python_screens.py screens\python
       - name: Rust toolchain
         run: rustup show
       - uses: actions/cache@v4
@@ -38,13 +29,13 @@ jobs:
             ~/.cargo/registry
             rust/target
           key: ui-screens-${{ hashFiles('rust/Cargo.lock') }}
-      - name: Build Slint screens
+      - name: Build
         working-directory: rust
-        run: cargo build -p launcher-ui --bin launcher-ui-sample
-      - name: Slint screens
+        run: cargo build --release -p launcher-ui --bins
+      - name: Slint screens at 100 / 125 / 150 percent
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force screens\rust | Out-Null
+          New-Item -ItemType Directory -Force screens | Out-Null
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           function Shot($path) {
             $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
@@ -53,14 +44,50 @@ jobs:
             $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
             $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
           }
-          foreach ($mode in "bar-idle", "bar-running", "progress", "settings-tools", "settings-pcs", "settings-with-bar") {
-            $p = Start-Process -FilePath rust\target\debug\launcher-ui-sample.exe -ArgumentList $mode -PassThru
-            Start-Sleep -Seconds 5
-            Shot "screens\rust\$mode.png"
+          $runs = @(
+            @("bar4-running", "1"), @("bar17", "1"), @("bar-select", "1"),
+            @("bar17", "1.25"), @("bar17", "1.5"), @("bar4-running", "1.5"),
+            @("settings-tools", "1"), @("settings-tools-v1", "1"), @("settings-pcs", "1"), @("settings-pcs-scrolled", "1"),
+            @("settings-local", "1"), @("settings-records", "1"), @("settings-password", "1"),
+            @("settings-pcs", "1.25"), @("settings-with-bar", "1"), @("progress", "1")
+          )
+          foreach ($r in $runs) {
+            $env:SLINT_SCALE_FACTOR = $r[1]
+            $p = Start-Process -FilePath rust\target\release\launcher-ui-sample.exe -ArgumentList $r[0] -PassThru
+            Start-Sleep -Seconds 4
+            Shot ("screens\" + $r[0] + "_" + $r[1] + ".png")
             Stop-Process -Id $p.Id -Force
             Start-Sleep -Seconds 1
-            Write-Output "shot $mode"
           }
+          Remove-Item Env:SLINT_SCALE_FACTOR
+      - name: Trial run against made-up real data
+        shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
+          USERNAME: user-01
+          COMPUTERNAME: PC-001
+        run: |
+          $info = python rust\compat\make_trial_source.py "$env:RUNNER_TEMP\trialsrc" | ConvertFrom-Json
+          $before = @((Get-FileHash $info.db).Hash, (Get-FileHash $info.master).Hash)
+          $trial = "$env:RUNNER_TEMP\trial"
+          $p = Start-Process -FilePath rust\target\release\launcher.exe -ArgumentList @("--trial", "--local", "`"$($info.local)`"", "--home", "`"$($info.home)`"", "--trial-dir", "`"$trial`"") -PassThru
+          Start-Sleep -Seconds 8
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+          $bmp.Save("screens\trial_run.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $alive = -not $p.HasExited
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 1
+          $after = @((Get-FileHash $info.db).Hash, (Get-FileHash $info.master).Hash)
+          Write-Output "launcher alive after 8s: $alive"
+          Write-Output "trial copy exists: $(Test-Path "$trial\local\data\launcher.db") $(Test-Path "$trial\share")"
+          Write-Output "real db unchanged: $($before[0] -eq $after[0])"
+          Write-Output "real master unchanged: $($before[1] -eq $after[1])"
+          if (-not $alive) { throw "launcher.exe exited" }
+          if ($before[0] -ne $after[0] -or $before[1] -ne $after[1]) { throw "real data was written" }
+          if (-not (Test-Path "$trial\local\data\launcher.db")) { throw "no trial copy" }
       - name: Print screenshots as base64 (artifact storage is not reachable from the review session)
         if: always()
         shell: pwsh
@@ -75,5 +102,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ui-screens
-          path: screens
+          name: launcher-trial-windows
+          path: |
+            rust/target/release/launcher.exe
+            rust/target/release/launcher-waiter.exe
+            screens

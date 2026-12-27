@@ -2464,7 +2464,10 @@ dependencies = [
 name = "launcher-ui"
 version = "2.0.0-alpha.1"
 dependencies = [
+ "launcher",
  "png 0.17.16",
+ "raw-window-handle",
+ "serde_json",
  "slint",
  "slint-build",
  "windows 0.101.0",

@@ -1,5 +1,5 @@
 //! 画面を絵にする (確かめ用。配らない)。窓を出さずに Slint の software renderer で描く。
-//!   cargo run -p launcher-ui --example snapshot -- <出力フォルダー>
+//!   cargo run -p launcher-ui --example snapshot -- <出力フォルダー> [拡大率]
 use std::rc::Rc;
 
 use launcher_ui::{sample, BarWindow, ProgressWindow, SettingsWindow};
@@ -48,19 +48,16 @@ fn main() {
     std::fs::create_dir_all(&out).unwrap();
     let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(P(win.clone()))).unwrap();
+    let names: Vec<String> = sample::TOOLS.iter().map(|t| t.1.to_string()).collect();
 
-    let bar = BarWindow::new().unwrap();
-    bar.set_tools(sample::bar_tools(None, None));
-    bar.show().unwrap();
-    save(&win, 1000, 52, &out.join("bar_idle.png"));
-    bar.set_tools(sample::bar_tools(Some(1), None));
-    bar.set_state("running".into());
-    bar.set_status_text("動作中：在庫照会".into());
-    bar.set_can_stop(true);
-    bar.set_has_detail(true);
-    save(&win, 1000, 52, &out.join("bar_running.png"));
-    bar.hide().unwrap();
-
+    for (mode, width) in [("bar4-idle", 1000), ("bar4-running", 1000), ("bar17", 1880), ("bar17", 1000), ("bar-select", 1000)] {
+        let bar = BarWindow::new().unwrap();
+        let fit = launcher_ui::screen::tools_that_fit(&names, width as f32);
+        sample::configure_bar(&bar, mode, fit);
+        bar.show().unwrap();
+        save(&win, width, 52, &out.join(format!("{mode}_{width}.png")));
+        bar.hide().unwrap();
+    }
     let p = ProgressWindow::new().unwrap();
     p.set_steps(sample::steps(1));
     p.set_note("データベースを読み込んでいます".into());
@@ -68,17 +65,11 @@ fn main() {
     p.show().unwrap();
     save(&win, 400, 190, &out.join("progress.png"));
     p.hide().unwrap();
-
-    let s = SettingsWindow::new().unwrap();
-    s.set_tools(sample::tool_items());
-    s.set_matrix_tools(sample::matrix_tools());
-    s.set_rows(sample::pc_rows());
-    s.set_footer(sample::FOOTER.into());
-    s.set_name("日報入力".into());
-    s.set_start_command("%DESKTOP%\\業務ツール\\日報入力\\start.bat".into());
-    s.set_port("8733".into());
-    s.show().unwrap();
-    save(&win, 1004, 650, &out.join("settings_tools.png"));
-    s.set_section("pcs".into());
-    save(&win, 1004, 650, &out.join("settings_pcs.png"));
+    for mode in ["settings-tools", "settings-tools-v1", "settings-pcs", "settings-pcs-scrolled", "settings-local", "settings-records", "settings-password"] {
+        let s = SettingsWindow::new().unwrap();
+        sample::configure_settings(&s, mode);
+        s.show().unwrap();
+        save(&win, 1340, 650, &out.join(format!("{mode}.png")));
+        s.hide().unwrap();
+    }
 }

@@ -322,3 +322,72 @@ mod tests {
         assert!(set_password(&path, "abc").is_err());
     }
 }
+
+/// 配布先フォルダの settings.json を読み、［設定］に出す1行 (Python 版 state_text と同じ)
+pub fn state_text(path: &Path) -> String {
+    let raw = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok());
+    let Some(v) = raw else {
+        return if path.exists() { "設定を読めません (起動時の案内を見てください)".into() } else { "まだ作っていません".into() };
+    };
+    let n = v.get("tools").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
+    if n == 0 {
+        return "まだ作っていません".into();
+    }
+    let made = v.get("generated_at").and_then(Value::as_str).unwrap_or("");
+    let on = v.get("generated_on").and_then(Value::as_str).unwrap_or("");
+    let mut t = format!("{n}件");
+    if !made.is_empty() {
+        t += &format!(" / {made}");
+        if !on.is_empty() {
+            t += &format!(" に {on} で作成");
+        }
+    }
+    t
+}
+
+/// ランチャーのフォルダーを起点にした相対パス (区切りは /)。相対にできなければ絶対のまま
+pub fn to_relative(start_command: &str, home: &Path) -> String {
+    let text = start_command.trim().trim_matches('"');
+    if text.is_empty() {
+        return String::new();
+    }
+    let norm = |s: &str| s.replace('\\', "/");
+    let full = norm(text);
+    let root = norm(&home.to_string_lossy());
+    let fl: Vec<&str> = full.split('/').filter(|s| !s.is_empty()).collect();
+    let rl: Vec<&str> = root.split('/').filter(|s| !s.is_empty()).collect();
+    if fl.is_empty() || rl.is_empty() || !fl[0].eq_ignore_ascii_case(rl[0]) || full.starts_with("//") != root.starts_with("//") {
+        return full;
+    }
+    let common = fl.iter().zip(rl.iter()).take_while(|(a, b)| a.eq_ignore_ascii_case(b)).count();
+    let mut parts: Vec<String> = std::iter::repeat("..".to_string()).take(rl.len() - common).collect();
+    parts.extend(fl[common..].iter().map(|s| s.to_string()));
+    parts.join("/")
+}
+
+/// 端末の設定から配布先フォルダの settings.json を作る (作り直す)。パスワードには触らない
+pub fn export_tools(path: &Path, tools: &[crate::settings::Tool], home: &Path, launcher_version: &str,
+                    bar_idle: &str, bar_active: &str, log_dir: &str, tool_master: &str) -> Result<()> {
+    let items: Vec<Value> = tools.iter().map(|t| serde_json::json!({
+        "app_id": t.app_id, "display_name": t.display_name, "order_no": t.order_no, "repository": t.repository,
+        "start_command": to_relative(&t.start_command, home), "start_args": t.start_args, "port": t.port,
+        "health_path": t.health_path, "stop_method": t.stop_method, "enabled": t.enabled, "ui_mode": t.ui_mode,
+    })).collect();
+    let mut data = serde_json::json!({
+        "format": 1,
+        "generated_at": chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        "generated_on": crate::trace::computer_name(),
+        "launcher_version": launcher_version,
+        "tools": items,
+    });
+    let mut bar = serde_json::Map::new();
+    if !bar_idle.is_empty() { bar.insert("position_idle".into(), bar_idle.into()); }
+    if !bar_active.is_empty() { bar.insert("position_active".into(), bar_active.into()); }
+    if !bar.is_empty() { data["bar"] = Value::Object(bar); }
+    if !log_dir.is_empty() { data["logs"] = serde_json::json!({"dir": log_dir}); }
+    if !tool_master.is_empty() { data["tool_master"] = serde_json::json!({"path": tool_master}); }
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    crate::write_atomic(path, serde_json::to_string_pretty(&data).unwrap().as_bytes())
+}

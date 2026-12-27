@@ -320,6 +320,26 @@ impl Settings {
     ///
     /// Python 版の「工場出荷のままの行を配布先フォルダにそろえる」は、製品の既定のツール
     /// 一覧 (`config/launcher.json` の `tools`) が空なので、何もしない (同じ結果になる)。
+    /// この端末の設定を、配布先フォルダの内容で置き換える (配布先に無いツールと、この端末に無い起動ファイルはそのまま)。
+    /// 置き換えたアプリIDを返す (Python 版 reload_from_distribution)
+    pub fn reload_from_distribution(&self, items: &[DistItem], home: &Path) -> Result<Vec<String>> {
+        let now = now_text();
+        let mut done = Vec::new();
+        for item in items {
+            if validate_app_id(&item.app_id).is_err() {
+                continue;
+            }
+            let exists = self.conn.query_row("SELECT 1 FROM tools WHERE app_id = ?1", params![item.app_id], |_| Ok(())).is_ok();
+            if !exists {
+                let name = item.display_name.clone().filter(|s| !s.is_empty()).unwrap_or(item.app_id.clone());
+                self.conn.execute("INSERT INTO tools (app_id, display_name, updated_at) VALUES (?1, ?2, ?3)", params![item.app_id, name, now])?;
+            }
+            self.update_from_item(item, home, &now)?;
+            done.push(item.app_id.clone());
+        }
+        Ok(done)
+    }
+
     pub fn seed_from_distribution(&self, items: &[DistItem], home: &Path) -> Result<Vec<String>> {
         let seeded: HashSet<String> = {
             let mut stmt = self.conn.prepare("SELECT app_id FROM seeded_tools")?;
@@ -498,6 +518,14 @@ fn purge_old_backups(dir: &Path) -> Result<()> {
 
 /// 配布先フォルダに書かれた起動ファイルを、この端末の絶対パスにする。**実在するときだけ**返す
 /// (Python 版 `_configured_start_command`・`resolve_config_path`)
+/// SQLite を読むだけで開いて、`to` に写しを作る (もとのファイルには書かない。試しの起動で使う)
+pub fn vacuum_into(from: &Path, to: &Path) -> Result<()> {
+    let c = Connection::open_with_flags(from, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    c.busy_timeout(std::time::Duration::from_secs(5))?;
+    c.execute("VACUUM INTO ?1", [to.to_string_lossy()])?;
+    Ok(())
+}
+
 pub fn configured_start_command(item: &DistItem, home: &Path) -> String {
     let resolved = resolve_config_path(item.start_command.as_deref().unwrap_or(""), home);
     if resolved.is_empty() {

@@ -1,5 +1,6 @@
 // ランチャーバー。並びと色は Python 版 (launcher/ui/bar.py) と同じ:
-//   [ツールのボタン …][▼]  ● 状態の文        [ツール停止][詳細][設定] 版 [終了]
+//   [ツールのボタン …][▼]  ● 状態の文        [ツール停止][詳細 ！][設定] 版 [終了]
+// ツールが多いとき (設定の数を超えたら): [選ぶ ▼ (選んだツール)][開く]  ● 状態の文 …
 import { Theme } from "theme.slint";
 import { FlatButton } from "widgets.slint";
 
@@ -10,31 +11,106 @@ export struct BarTool {
     state: string,
 }
 
+component MenuItem inherits Rectangle {
+    in property <string> text;
+    in property <color> text-color: Theme.fg;
+    callback clicked();
+    height: 30px;
+    background: ta.has-hover ? Theme.button-hover : transparent;
+    Text { x: 12px; text: root.text; color: root.text-color; font-size: Theme.font-size; vertical-alignment: center; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 export component BarView inherits Rectangle {
-    in property <[BarTool]> tools;
-    in property <bool> overflow: false;          // 入りきらないツールがある (▼ を出す)
-    in property <string> state: "idle";          // 状態のランプの色
+    in property <[BarTool]> tools;               // ボタンに並べるツール
+    in property <[BarTool]> hidden-tools;        // 入りきらないツール (▼ のメニュー)
+    in property <bool> select-mode: false;       // 「選ぶ ▼」の形
+    in property <[BarTool]> all-tools;           // 「選ぶ ▼」のメニュー
+    in property <string> selected-name: "";      // 「選ぶ ▼」で選んだツール
+    in property <string> state: "idle";
     in property <string> status-text: "起動していません";
-    in property <bool> can-stop: false;          // 動いているときだけ［ツール停止］
-    in property <bool> has-detail: false;        // 読んでほしい案内があるときだけ［詳細 ！］
+    in property <string> status-full: "";        // マウスを載せたときの全文
+    in property <[BarTool]> running-tools;       // ［ツール停止］のメニュー (2つ以上のとき)
+    in property <bool> has-detail: false;
     in property <string> version: "v2.0.0";
+    in property <bool> newer: false;             // 新しい版がある
     callback tool-clicked(string);
-    callback overflow-clicked();
-    callback stop-clicked();
+    callback picked(string);
+    callback open-clicked();
+    callback stop-one(string);
+    callback stop-all();
     callback detail-clicked();
     callback settings-clicked();
     callback version-clicked();
     callback quit-clicked();
     background: Theme.bg;
+    property <length> menu-x;
+
+    overflow-menu := PopupWindow {
+        x: root.menu-x;
+        y: root.height;
+        width: 220px;
+        Rectangle {
+            background: Theme.button-bg;
+            border-width: 1px; border-color: #4b5a6d;
+            VerticalLayout {
+                for t in root.hidden-tools: MenuItem {
+                    text: (t.state == "running" ? "● " : "") + t.name + (t.state == "blocked" ? " (更新中)" : "");
+                    clicked => { root.tool-clicked(t.app-id); }
+                }
+            }
+        }
+    }
+    select-menu := PopupWindow {
+        x: 6px;
+        y: root.height;
+        width: 260px;
+        Rectangle {
+            background: Theme.button-bg;
+            border-width: 1px; border-color: #4b5a6d;
+            VerticalLayout {
+                for t in root.all-tools: MenuItem {
+                    text: (t.state == "running" ? "● " : t.state == "busy" ? "… " : "") + t.name + (t.state == "blocked" ? " (更新中)" : "");
+                    text-color: t.state == "running" ? Theme.state-running : Theme.fg;
+                    clicked => { root.picked(t.app-id); }
+                }
+            }
+        }
+    }
+    stop-menu := PopupWindow {
+        x: root.menu-x;
+        y: root.height;
+        width: 220px;
+        Rectangle {
+            background: Theme.button-bg;
+            border-width: 1px; border-color: #4b5a6d;
+            VerticalLayout {
+                for t in root.running-tools: MenuItem { text: t.name + " を止める"; clicked => { root.stop-one(t.app-id); } }
+                MenuItem { text: "全部止める"; clicked => { root.stop-all(); } }
+            }
+        }
+    }
+    tip := PopupWindow {
+        x: status-area.x;
+        y: root.height + 2px;
+        Rectangle {
+            background: #fffbe6;
+            border-width: 1px; border-color: #b0a060;
+            HorizontalLayout {
+                padding: 6px;
+                Text { text: root.status-full; color: #222; font-size: Theme.font-size-small; wrap: word-wrap; max-width: 480px; }
+            }
+        }
+    }
 
     HorizontalLayout {
         padding: 6px;
         spacing: 0px;
         // --- ツールのボタン ---
-        HorizontalLayout {
+        if !root.select-mode: HorizontalLayout {
             spacing: 4px;
             for t in root.tools: FlatButton {
-                text: (t.state == "running" ? "● " : "") + t.name + (t.state == "blocked" ? " (更新中)" : "");
+                text: (t.state == "running" ? "● " : t.state == "busy" ? "… " : "") + t.name + (t.state == "blocked" ? " (更新中)" : "");
                 base: t.state == "running" ? Theme.tool-running
                     : t.state == "busy" ? Theme.tool-busy
                     : t.state == "unset" ? Theme.tool-unset
@@ -47,7 +123,9 @@ export component BarView inherits Rectangle {
                 pad-y: 8px;
                 clicked => { root.tool-clicked(t.app-id); }
             }
-            if root.overflow: FlatButton {
+            FlatButton {
+                visible: root.hidden-tools.length > 0;
+                width: root.hidden-tools.length > 0 ? self.min-width : 0px;
                 text: "▼";
                 base: Theme.tool-bg;
                 hover: Theme.tool-hover;
@@ -55,11 +133,36 @@ export component BarView inherits Rectangle {
                 font-size: Theme.font-size-tool;
                 pad-x: 10px;
                 pad-y: 8px;
-                clicked => { root.overflow-clicked(); }
+                clicked => { root.menu-x = self.absolute-position.x - root.absolute-position.x; overflow-menu.show(); }
             }
         }
-        // --- 状態表示 (幅を決める。収まらない文は … で切る) ---
-        HorizontalLayout {
+        if root.select-mode: HorizontalLayout {
+            spacing: 4px;
+            FlatButton {
+                text: root.selected-name == "" ? "選ぶ ▼" : root.selected-name + "  ▼";
+                base: Theme.tool-bg;
+                hover: Theme.tool-hover;
+                bold: true;
+                font-size: Theme.font-size-tool;
+                pad-x: 18px;
+                pad-y: 8px;
+                min-width: 200px;
+                clicked => { select-menu.show(); }
+            }
+            FlatButton {
+                text: "開く";
+                base: Theme.tool-running;
+                hover: Theme.tool-running-hover;
+                bold: true;
+                font-size: Theme.font-size-tool;
+                pad-x: 18px;
+                pad-y: 8px;
+                enabled: root.selected-name != "";
+                clicked => { root.open-clicked(); }
+            }
+        }
+        // --- 状態表示 (幅を決める。収まらない文は … で切り、全文はマウスを載せたときと［詳細］) ---
+        status-area := HorizontalLayout {
             padding-left: 12px;
             width: 300px + 12px;
             spacing: 6px;
@@ -75,24 +178,34 @@ export component BarView inherits Rectangle {
                         : root.state == "error" ? Theme.state-error : Theme.state-idle;
                 }
             }
-            Text {
-                text: root.status-text;
-                color: Theme.fg;
-                font-weight: 700;
-                font-size: Theme.font-size;
-                vertical-alignment: center;
-                overflow: elide;
+            Rectangle {
                 horizontal-stretch: 1;
+                Text {
+                    width: 100%;
+                    text: root.status-text;
+                    color: Theme.fg;
+                    font-weight: 700;
+                    font-size: Theme.font-size;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                status-touch := TouchArea {
+                    clicked => { root.detail-clicked(); }
+                    changed has-hover => { if (self.has-hover && root.status-full != "") { tip.show(); } else { tip.close(); } }
+                }
             }
         }
-        Rectangle { horizontal-stretch: 1; }
-        // --- 右側の操作 ---
+        Rectangle { horizontal-stretch: 1; min-width: 8px; }
+        // --- 右側の操作 (版と終了は、いつも見える。窓の幅はすべての操作が出た状態で決める) ---
         HorizontalLayout {
             spacing: 4px;
             alignment: end;
-            if root.can-stop: FlatButton {
+            if root.running-tools.length > 0: FlatButton {
                 text: "ツール停止"; base: Theme.util-bg; text-color: Theme.util-fg; font-size: Theme.font-size-small;
-                clicked => { root.stop-clicked(); }
+                clicked => {
+                    if (root.running-tools.length > 1) { root.menu-x = self.absolute-position.x - root.absolute-position.x; stop-menu.show(); }
+                    else if (root.running-tools.length == 1) { root.stop-one(root.running-tools[0].app-id); }
+                }
             }
             if root.has-detail: FlatButton {
                 text: "詳細 ！"; base: Theme.attention-bg; text-color: Theme.fg; font-size: Theme.font-size-small;
@@ -103,7 +216,8 @@ export component BarView inherits Rectangle {
                 clicked => { root.settings-clicked(); }
             }
             FlatButton {
-                text: root.version; base: Theme.bg; hover: Theme.util-bg; text-color: Theme.muted;
+                text: root.version + (root.newer ? " ●" : "");
+                base: Theme.bg; hover: Theme.util-bg; text-color: root.newer ? Theme.hint : Theme.muted;
                 font-size: Theme.font-size-small; pad-x: 8px;
                 clicked => { root.version-clicked(); }
             }
@@ -122,14 +236,22 @@ export component BarWindow inherits Window {
     default-font-family: Theme.font;
     background: Theme.bg;
     in property <[BarTool]> tools <=> view.tools;
-    in property <bool> overflow <=> view.overflow;
+    in property <[BarTool]> hidden-tools <=> view.hidden-tools;
+    in property <bool> select-mode <=> view.select-mode;
+    in property <[BarTool]> all-tools <=> view.all-tools;
+    in property <string> selected-name <=> view.selected-name;
     in property <string> state <=> view.state;
     in property <string> status-text <=> view.status-text;
-    in property <bool> can-stop <=> view.can-stop;
+    in property <string> status-full <=> view.status-full;
+    in property <[BarTool]> running-tools <=> view.running-tools;
     in property <bool> has-detail <=> view.has-detail;
     in property <string> version <=> view.version;
+    in property <bool> newer <=> view.newer;
     callback tool-clicked <=> view.tool-clicked;
-    callback stop-clicked <=> view.stop-clicked;
+    callback picked <=> view.picked;
+    callback open-clicked <=> view.open-clicked;
+    callback stop-one <=> view.stop-one;
+    callback stop-all <=> view.stop-all;
     callback detail-clicked <=> view.detail-clicked;
     callback settings-clicked <=> view.settings-clicked;
     callback version-clicked <=> view.version-clicked;

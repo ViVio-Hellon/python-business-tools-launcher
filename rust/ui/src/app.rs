@@ -1,0 +1,1003 @@
+//! ランチャーの本体 (画面と本体のつなぎ)。並びと働きは Python 版 (launcher/ui/bar.py・app_manager.py) と同じ。
+//! 項目の対応は docs/段階C5_項目一覧.md。
+//!
+//! * 時間のかかる仕事 (起動・停止・確認・マスタ) は別のスレッドで行い、結果を画面のスレッドへ戻す
+//! * 置き場所はすべて `launcher::placement` から受け取る (案B に切り替えるときは placement だけ)
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use launcher::browser::{self, BrowserConfig};
+use launcher::distribution::{self, PasswordState};
+use launcher::placement::Placement;
+use launcher::process::Identity;
+use launcher::settings::{Contract, Settings, Tool};
+use launcher::sync::{self, SyncResult};
+use launcher::trace::{self, Event, Trace};
+use launcher::{deploy, fleet, guard, legacy, runstate, tools};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
+
+use crate::settings_ctl;
+use crate::{native, screen, BarTool, BarWindow, MessageWindow, PasswordWindow, ProgressWindow, Step};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const NAME: &str = "業務ツール統合ランチャー";
+pub const START_TIMEOUT: Duration = Duration::from_secs(90);
+pub const DEFAULT_SELECT_OVER: i32 = 6;
+pub const BOTTOM_MARGIN: i32 = 48;
+pub const EDGE_MARGIN: i32 = 16;
+
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    pub home: Option<PathBuf>,
+    pub local: Option<PathBuf>,
+    pub offline: bool,
+    pub trial: bool,
+    pub trial_dir: Option<PathBuf>,
+    pub trial_reset: bool,
+    pub exe_dir: PathBuf,
+}
+
+/// ツールの状態 (バーのボタンの色と状態の文)
+#[derive(Debug, Clone, PartialEq)]
+pub enum ToolState {
+    Idle,
+    Starting(Instant),
+    Running,
+    Stopping,
+    Error(String),
+}
+
+pub struct App {
+    pub p: Placement,
+    pub trial: bool,
+    pub offline: bool,
+    pub trace: Trace,
+    pub tools: Vec<Tool>,
+    pub states: BTreeMap<String, ToolState>,
+    pub sessions: BTreeMap<String, browser::Session>,
+    pub blocked: BTreeMap<String, String>,
+    pub launcher_mark: bool,
+    pub selected: String,
+    pub engaged: bool,
+    pub detail: String,
+    pub incident: String,
+    pub last_sync: SyncResult,
+    pub newer: Option<String>,
+    pub settings_open: bool,
+    pub closing: bool,
+    pub bar: Weak<BarWindow>,
+    pub progress: Option<ProgressWindow>,
+    pub progress_for: String,
+    pub progress_hidden: bool,
+    pub password_ok: bool,
+    pub refused: BTreeSet<String>,
+    pub last_place: Option<(i32, i32)>,
+    pub manual_place: Option<(i32, i32)>,
+}
+
+pub type Shared = Rc<RefCell<App>>;
+
+impl App {
+    pub fn settings(&self) -> Option<Settings> {
+        Settings::open(&self.p.settings_db()).ok()
+    }
+    pub fn tool(&self, app_id: &str) -> Option<Tool> {
+        self.tools.iter().find(|t| t.app_id == app_id).cloned()
+    }
+    pub fn name_of(&self, app_id: &str) -> String {
+        self.tool(app_id).map(|t| if t.display_name.is_empty() { t.app_id } else { t.display_name }).unwrap_or(app_id.to_string())
+    }
+    pub fn pc_setting(&self, key: &str) -> String {
+        self.settings().and_then(|s| s.get_pc_setting(key).ok()).unwrap_or_default()
+    }
+    pub fn master_path(&self) -> Option<PathBuf> {
+        let text = self.master_text();
+        if text.trim().is_empty() { None } else { Some(launcher::master::path_for(&text, &self.p.home)) }
+    }
+    pub fn master_text(&self) -> String {
+        let own = self.pc_setting(sync::MASTER_KEY);
+        if !own.trim().is_empty() || self.trial {
+            return own;
+        }
+        distribution::load_settings(&self.p.distribution_settings()).map(|d| d.tool_master).unwrap_or_default()
+    }
+    pub fn running_ids(&self) -> Vec<String> {
+        self.states.iter().filter(|(_, s)| matches!(s, ToolState::Running)).map(|(a, _)| a.clone()).collect()
+    }
+    pub fn busy_ids(&self) -> Vec<String> {
+        self.states.iter().filter(|(_, s)| matches!(s, ToolState::Starting(_) | ToolState::Stopping)).map(|(a, _)| a.clone()).collect()
+    }
+}
+
+// ------------------------------------------------------------------ 起動
+pub fn fatal(message: &str) {
+    if let Ok(w) = MessageWindow::new() {
+        w.set_heading(NAME.into());
+        w.set_message(message.into());
+        w.set_buttons(ModelRc::new(VecModel::from(vec![SharedString::from("閉じる")])));
+        w.on_answered(|_| { let _ = slint::quit_event_loop(); });
+        let _ = w.run();
+    } else {
+        eprintln!("{message}");
+    }
+}
+
+/// 試しの起動: 本物を読むだけで写し、写しの場所を返す
+fn prepare_trial(opts: &Options) -> Result<Placement, String> {
+    let real_local = opts.local.clone().unwrap_or_else(launcher::placement::default_local_root);
+    let trial_root = opts.trial_dir.clone().unwrap_or_else(|| {
+        real_local.parent().map(|d| d.join("BusinessToolsLauncher-trial")).unwrap_or_else(|| PathBuf::from("BusinessToolsLauncher-trial"))
+    });
+    let real_home = opts.home.clone().or_else(|| {
+        // 最後に使ったホーム (Python 版の設定DB の近くには無いので、配布先フォルダの手がかりから)
+        std::fs::read_to_string(real_local.join("app").join("last_home.txt")).ok().map(|s| PathBuf::from(s.trim_start_matches('\u{feff}').trim()))
+    });
+    // いまのランチャーが動いていれば試さない (同じ PC で同時に動かさない)
+    if let Some(info) = guard::real_launcher_running(&real_local.join("runtime").join("launcher.lock")) {
+        return Err(format!("いまのランチャーが動いています (pid {})。\nいまのランチャーを［終了］してから、もう一度試してください。", info.pid));
+    }
+    let local = trial_root.join("local");
+    let home = trial_root.join("home");
+    let share = trial_root.join("share");
+    let db = local.join("data").join("launcher.db");
+    if opts.trial_reset && trial_root.exists() {
+        let _ = std::fs::remove_dir_all(&trial_root);
+    }
+    if !db.exists() {
+        std::fs::create_dir_all(local.join("data")).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&share).map_err(|e| e.to_string())?;
+        let real_db = real_local.join("data").join("launcher.db");
+        if real_db.exists() {
+            copy_sqlite(&real_db, &db)?;
+        }
+        // 配布先フォルダ (settings.json・password.json) を写す
+        if let Some(h) = &real_home {
+            let src = h.join("distribution");
+            for name in ["settings.json", "password.json"] {
+                if src.join(name).is_file() {
+                    std::fs::create_dir_all(home.join("distribution")).map_err(|e| e.to_string())?;
+                    std::fs::copy(src.join(name), home.join("distribution").join(name)).map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        let s = Settings::open(&db).map_err(|e| e.to_string())?;
+        // マスタを写し、写しを使うようにする
+        let master_text = {
+            let own = s.get_pc_setting(sync::MASTER_KEY).unwrap_or_default();
+            if own.trim().is_empty() {
+                real_home.as_ref().and_then(|h| distribution::load_settings(&h.join("distribution").join("settings.json")).ok()).map(|d| d.tool_master).unwrap_or_default()
+            } else {
+                own
+            }
+        };
+        if !master_text.trim().is_empty() {
+            let base = real_home.clone().unwrap_or_default();
+            let real_master = launcher::master::path_for(&master_text, &base);
+            let copy = share.join(launcher::master::FILE_NAME);
+            if real_master.is_file() {
+                copy_sqlite(&real_master, &copy)?;
+                let _ = s.set_pc_setting(sync::MASTER_KEY, &copy.to_string_lossy());
+            } else {
+                let _ = s.set_pc_setting(sync::MASTER_KEY, "");
+            }
+        }
+        // 記録は写しの中だけに書く (共有のログの場所を使わない)
+        let _ = s.set_pc_setting("log_dir", "");
+        std::fs::write(trial_root.join("README_試し.txt"), format!(
+            "業務ツール統合ランチャー Rust 版の試しのフォルダーです。\r\n\
+             本物の設定DB・ツール管理マスタは読んだだけで、書いていません。\r\n\
+             写した元:\r\n  設定DB: {}\r\n  ホーム: {}\r\n\
+             消してかまいません (次に --trial で起動すると、また写します)。\r\n",
+            real_db.display(), real_home.as_ref().map(|h| h.display().to_string()).unwrap_or("(なし)".into())))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(Placement::new(home, local))
+}
+
+/// SQLite を読むだけで開き、写しを作る (VACUUM INTO。もとのファイルには書かない)
+fn copy_sqlite(from: &Path, to: &Path) -> Result<(), String> {
+    use rusqlite_shim::copy;
+    copy(from, to).map_err(|e| format!("{} を写せません: {e}", from.display()))
+}
+
+mod rusqlite_shim {
+    pub fn copy(from: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
+        if let Some(d) = to.parent() {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        let _ = std::fs::remove_file(to);
+        launcher::settings::vacuum_into(from, to).map_err(|e| e.to_string())
+    }
+}
+
+pub fn run(opts: Options) -> Result<(), String> {
+    let p = if opts.trial {
+        prepare_trial(&opts)?
+    } else {
+        let home = opts.home.clone().ok_or("--home <ランチャーのフォルダー> を指定してください (ふつうは Start.vbs が指定します)")?;
+        match &opts.local {
+            Some(l) => Placement::new(home, l.clone()),
+            None => Placement::from_environment(home),
+        }
+    };
+    let _ = p.ensure_local_dirs();
+    // 自分のフォルダーの中身を確かめる (C6。ローカルの写しが壊れていれば消して、Start.vbs で写し直す)
+    if !opts.trial && opts.exe_dir.join(deploy::MANIFEST).is_file() {
+        if let Err(why) = deploy::self_check(&p, &opts.exe_dir) {
+            return Err(format!("ランチャーのファイルが壊れています。\n{why}\nもう一度 Start.vbs から起動してください。"));
+        }
+    }
+    match guard::acquire(&p.lock_file(), &p.home) {
+        guard::Verdict::Acquired => {}
+        guard::Verdict::Running(info) => {
+            return Err(format!("ランチャーはもう動いています (pid {})。\n画面のどこかにバーが出ています。", info.pid));
+        }
+    }
+    let result = run_inner(p.clone(), opts);
+    guard::release(&p.lock_file());
+    result
+}
+
+fn run_inner(p: Placement, opts: Options) -> Result<(), String> {
+    let s = Settings::open(&p.settings_db()).map_err(|e| format!("設定DB を開けません: {e}"))?;
+    let _ = s.backup(&p);
+    let dist = distribution::load_settings(&p.distribution_settings()).unwrap_or_default();
+    let _ = s.seed_from_distribution(&dist.tools, &p.home);
+    let log_dir = if opts.trial { String::new() } else {
+        let own = s.get_pc_setting("log_dir").unwrap_or_default();
+        if own.trim().is_empty() { dist.log_dir.clone() } else { own }
+    };
+    let tr = Trace::new(&p.logs_dir(), &log_dir, VERSION);
+    let master_text = {
+        let own = s.get_pc_setting(sync::MASTER_KEY).unwrap_or_default();
+        if own.trim().is_empty() && !opts.trial { dist.tool_master.clone() } else { own }
+    };
+    let synced = if opts.offline { SyncResult { state: sync::State::Unreachable, problem: "共有フォルダーにつながらないので、前に読んだ内容で並べています".into(), ..Default::default() } }
+                 else { sync::sync(&s, &p.home, &master_text) };
+    let mut tools = s.all_tools(false).unwrap_or_default();
+    tools.sort_by_key(|t| (t.order_no, t.display_name.clone()));
+    tr.event(&Event { kind: "ランチャー起動".into(), result: trace::OK.into(),
+                      detail: format!("Rust 版 {VERSION}{}{}", if opts.trial { " (試し)" } else { "" }, if opts.offline { " (共有につながらない)" } else { "" }), ..Default::default() });
+    drop(s);
+
+    let bar = BarWindow::new().map_err(|e| e.to_string())?;
+    let title = format!("{NAME} v{VERSION}{}", if opts.trial { "  【試し・写しで動いています】" } else { "" });
+    bar.set_window_title(title.into());
+    bar.set_version(format!("v{VERSION}").into());
+    let app: Shared = Rc::new(RefCell::new(App {
+        p, trial: opts.trial, offline: opts.offline, trace: tr, tools, states: BTreeMap::new(), sessions: BTreeMap::new(),
+        blocked: BTreeMap::new(), launcher_mark: false, selected: String::new(), engaged: false, detail: String::new(), incident: String::new(),
+        last_sync: synced, newer: None, settings_open: false, closing: false, bar: bar.as_weak(), progress: None, progress_for: String::new(),
+        progress_hidden: false, password_ok: false, refused: BTreeSet::new(), last_place: None, manual_place: None,
+    }));
+    {
+        let mut a = app.borrow_mut();
+        a.selected = a.pc_setting("bar_selected");
+        if a.trial {
+            a.detail = format!("試しの起動です。写しで動いています:\n  設定DB: {}\n  ホーム: {}\n本物の設定DB・ツール管理マスタには書きません。", a.p.settings_db().display(), a.p.home.display());
+        }
+        if matches!(a.last_sync.state, sync::State::Unreachable | sync::State::Error) {
+            a.detail = format!("{}ツール管理マスタ: {}", if a.detail.is_empty() { String::new() } else { format!("{}\n\n", a.detail) }, a.last_sync.describe());
+        }
+    }
+    wire_bar(&app, &bar);
+    adopt_running(&app);
+    refresh_bar(&app);
+    bar.show().map_err(|e| e.to_string())?;
+    native::hide_from_taskbar(bar.window());
+    place_bar(&app, true);
+    let _timers = start_timers(&app);
+    bar.window().on_close_requested({
+        let app = app.clone();
+        move || { request_quit(&app); slint::CloseRequestResponse::KeepWindowShown }
+    });
+    slint::run_event_loop_until_quit().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ------------------------------------------------------------------ バー
+fn wire_bar(app: &Shared, bar: &BarWindow) {
+    bar.on_tool_clicked({ let app = app.clone(); move |id| on_tool(&app, id.as_str()) });
+    bar.on_picked({
+        let app = app.clone();
+        move |id| {
+            let mut a = app.borrow_mut();
+            a.selected = id.to_string();
+            if let Some(s) = a.settings() { let _ = s.set_pc_setting("bar_selected", id.as_str()); }
+            drop(a);
+            refresh_bar(&app);
+        }
+    });
+    bar.on_open_clicked({ let app = app.clone(); move || { let id = app.borrow().selected.clone(); if !id.is_empty() { on_tool(&app, &id); } } });
+    bar.on_stop_one({ let app = app.clone(); move |id| stop_tool(&app, id.as_str(), false) });
+    bar.on_stop_all({
+        let app = app.clone();
+        move || { for id in app.borrow().running_ids() { stop_tool(&app, &id, false); } }
+    });
+    bar.on_detail_clicked({ let app = app.clone(); move || show_detail(&app) });
+    bar.on_settings_clicked({ let app = app.clone(); move || open_settings(&app) });
+    bar.on_version_clicked({ let app = app.clone(); move || show_version(&app) });
+    bar.on_quit_clicked({ let app = app.clone(); move || request_quit(&app) });
+}
+
+/// バーを描き直す (ボタン・状態の文・幅)
+pub fn refresh_bar(app: &Shared) {
+    let a = app.borrow();
+    let Some(bar) = a.bar.upgrade() else { return };
+    let item = |t: &Tool| -> BarTool {
+        let state = if a.blocked.contains_key(&t.app_id) { "blocked" }
+            else { match a.states.get(&t.app_id) {
+                Some(ToolState::Running) => "running",
+                Some(ToolState::Starting(_)) | Some(ToolState::Stopping) => "busy",
+                _ if t.start_command.trim().is_empty() => "unset",
+                _ => "idle",
+            } };
+        BarTool { app_id: t.app_id.clone().into(), name: (if t.display_name.is_empty() { &t.app_id } else { &t.display_name }).clone().into(), state: state.into() }
+    };
+    let all: Vec<BarTool> = a.tools.iter().map(item).collect();
+    let select_over = a.pc_setting("bar_select_over").trim().parse::<i32>().unwrap_or(DEFAULT_SELECT_OVER).max(0);
+    let select_mode = select_over > 0 && all.len() as i32 > select_over;
+    bar.set_select_mode(select_mode);
+    if select_mode {
+        bar.set_all_tools(model(all.clone()));
+        let name = a.tools.iter().find(|t| t.app_id == a.selected).map(|t| t.display_name.clone()).unwrap_or_default();
+        bar.set_selected_name(name.into());
+        bar.set_tools(model(vec![]));
+        bar.set_hidden_tools(model(vec![]));
+    } else {
+        let scale = bar.window().scale_factor();
+        let (_, _, ww, _) = screen::work_area();
+        let names: Vec<String> = all.iter().map(|t| t.name.to_string()).collect();
+        let fit = screen::tools_that_fit(&names, ww as f32 / scale);
+        bar.set_tools(model(all[..fit.min(all.len())].to_vec()));
+        bar.set_hidden_tools(model(all[fit.min(all.len())..].to_vec()));
+    }
+    let running: Vec<BarTool> = all.iter().filter(|t| t.state == "running").cloned().collect();
+    bar.set_running_tools(model(running.clone()));
+    // 状態の文
+    let starting: Vec<String> = a.states.iter().filter_map(|(id, s)| match s { ToolState::Starting(t0) => Some(format!("{}: 起動しています ({}秒)", a.name_of(id), t0.elapsed().as_secs())), _ => None }).collect();
+    let stopping: Vec<String> = a.states.iter().filter_map(|(id, s)| if matches!(s, ToolState::Stopping) { Some(format!("{} を終了しています", a.name_of(id))) } else { None }).collect();
+    let errors: Vec<String> = a.states.iter().filter_map(|(id, s)| match s { ToolState::Error(m) => Some(format!("{}: {m}", a.name_of(id))), _ => None }).collect();
+    let (state, text) = if !starting.is_empty() { ("starting", starting.join("、")) }
+        else if !stopping.is_empty() { ("stopping", stopping.join("、")) }
+        else if !running.is_empty() { ("running", format!("動作中：{}", running.iter().map(|t| t.name.to_string()).collect::<Vec<_>>().join("、"))) }
+        else if let Some(e) = errors.first() { ("error", e.clone()) }
+        else if a.trial { ("idle", "試し: 写しで動いています".to_string()) }
+        else { ("idle", "起動していません".to_string()) };
+    bar.set_state(state.into());
+    bar.set_status_text(text.clone().into());
+    bar.set_status_full(if a.detail.is_empty() { text.into() } else { format!("{text}\n\n{}", a.detail).into() });
+    bar.set_has_detail(!a.detail.is_empty() || !a.incident.is_empty());
+    bar.set_newer(a.newer.is_some());
+}
+
+fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(v))
+}
+
+/// バーを置く。ツールを使っているかで位置が変わる (起動時は中央・使用時は左下。設定で選ぶ)。
+/// 利用者が手で動かした位置は、次にツールを起動・停止するまで残す
+pub fn place_bar(app: &Shared, force: bool) {
+    let mut a = app.borrow_mut();
+    let Some(bar) = a.bar.upgrade() else { return };
+    if a.settings_open {
+        return; // 設定画面を開いている間は、設定画面の下に寄せてある
+    }
+    let active = a.engaged && (!a.running_ids().is_empty() || !a.busy_ids().is_empty());
+    let dist = distribution::load_settings(&a.p.distribution_settings()).unwrap_or_default();
+    let anchor = if active {
+        let own = a.pc_setting("bar_position_active");
+        if !own.is_empty() { own } else if !dist.bar_position_active.is_empty() { dist.bar_position_active } else { "bottom_left".into() }
+    } else {
+        let own = a.pc_setting("bar_position_idle");
+        if !own.is_empty() { own } else if !dist.bar_position_idle.is_empty() { dist.bar_position_idle } else { "center".into() }
+    };
+    let pos = bar.window().position();
+    if !force {
+        if let Some(last) = a.last_place {
+            if (pos.x, pos.y) != last {
+                a.manual_place = Some((pos.x, pos.y));
+            }
+        }
+        if a.manual_place.is_some() {
+            return;
+        }
+    }
+    a.manual_place = None;
+    let size = bar.window().size();
+    let area = screen::work_area();
+    let scale = bar.window().scale_factor();
+    let outer = native::outer_height(bar.window());
+    let (x, y) = screen::anchor_position(&anchor, size.width as i32, outer.max(size.height as i32), area, (BOTTOM_MARGIN as f32 * scale) as i32 - BOTTOM_MARGIN, (EDGE_MARGIN as f32 * scale) as i32);
+    bar.window().set_position(slint::PhysicalPosition::new(x, y));
+    a.last_place = Some((x, y));
+}
+
+// ------------------------------------------------------------------ ツールの起動・停止
+fn on_tool(app: &Shared, app_id: &str) {
+    let (tool, blocked, state, admin_mark) = {
+        let a = app.borrow();
+        (a.tool(app_id), a.blocked.get(app_id).cloned(), a.states.get(app_id).cloned(), a.password_ok)
+    };
+    let Some(tool) = tool else { return };
+    if let Some(why) = blocked {
+        let _ = admin_mark;
+        message(app, NAME, &format!("{} は更新中です ({why})。\n更新が終わるまで起動できません。管理者が［設定］の「更新中のツール」で［更新を終える］を押すと使えます。", tool.display_name), &["OK"], -1, |_| {});
+        return;
+    }
+    if tool.start_command.trim().is_empty() {
+        message(app, NAME, &format!("{} の起動ファイルが設定されていません。［設定］で起動ファイルを選んでください。", tool.display_name), &["OK"], -1, |_| {});
+        return;
+    }
+    match state {
+        Some(ToolState::Running) => {
+            // 動いているツール: 起動し直さず、その画面を前に出す
+            let a = app.borrow();
+            if let Some(sess) = a.sessions.get(app_id) {
+                if let Some(id) = &sess.identity {
+                    if id.still_same() { browser::bring_to_front(id.pid); return; }
+                }
+            }
+            let rec = runstate::read_all(&a.p.running_state()).get(app_id).cloned();
+            if let Some(r) = rec {
+                if !r.url.is_empty() && tool.ui_mode != "app" && !(tool.contract == Contract::V1 && tool.launch_mode != "browser") {
+                    drop(a);
+                    open_screen(app, app_id, &r.url);
+                    return;
+                }
+                if r.pid != 0 { browser::bring_to_front(r.pid); }
+            }
+        }
+        Some(ToolState::Starting(_)) | Some(ToolState::Stopping) => {}
+        _ => start_tool(app, tool),
+    }
+}
+
+fn start_tool(app: &Shared, tool: Tool) {
+    let app_id = tool.app_id.clone();
+    {
+        let mut a = app.borrow_mut();
+        a.states.insert(app_id.clone(), ToolState::Starting(Instant::now()));
+        a.engaged = true;
+        a.progress_hidden = false;
+    }
+    refresh_bar(app);
+    place_bar(app, true);
+    show_progress_soon(app, &app_id);
+    let (p, tr) = { let a = app.borrow(); (a.p.clone(), a.trace.clone()) };
+    let weak = app.borrow().bar.clone();
+    let handle = AppHandle::new(app);
+    std::thread::spawn(move || {
+        let result = tools::start(&p, &tr, &tool, START_TIMEOUT);
+        let _ = weak.upgrade_in_event_loop(move |_| {
+            let Some(app) = handle.get() else { return };
+            finish_start(&app, &tool, result);
+        });
+    });
+}
+
+fn finish_start(app: &Shared, tool: &Tool, result: launcher::Result<tools::Started>) {
+    let app_id = tool.app_id.clone();
+    close_progress(app, &app_id);
+    match result {
+        Ok(s) if s.ok => {
+            app.borrow_mut().states.insert(app_id.clone(), ToolState::Running);
+            let opens_browser = if tool.contract == Contract::V1 { tool.launch_mode == "browser" } else { tool.ui_mode != "app" };
+            if opens_browser && !s.url.is_empty() {
+                open_screen(app, &app_id, &s.url);
+            } else if s.pid != 0 {
+                browser::bring_to_front(s.pid);
+            }
+        }
+        Ok(s) => {
+            app.borrow_mut().states.insert(app_id.clone(), ToolState::Error(format!("起動できませんでした ({})", s.message)));
+            app.borrow_mut().incident = format!("{} の起動に失敗: {}", tool.display_name, s.message);
+            if s.still_running != 0 {
+                // 窓も ready も出ないが、プロセスは動いている: 止めるかを利用者に聞く (勝手に落とさない)
+                let app2 = app.clone();
+                let t = tool.clone();
+                message(app, NAME, &format!("{}\n\nツールのプロセスは動いたままです。止めますか?", s.message), &["そのままにする", "止める"], 1, move |i| {
+                    if i == 1 { app2.borrow_mut().states.insert(t.app_id.clone(), ToolState::Running); stop_tool(&app2, &t.app_id, true); }
+                });
+            } else {
+                message(app, NAME, &format!("{} を起動できませんでした。\n{}", tool.display_name, s.message), &["OK"], -1, |_| {});
+            }
+        }
+        Err(e) => {
+            app.borrow_mut().states.insert(app_id.clone(), ToolState::Error(e.to_string()));
+        }
+    }
+    refresh_bar(app);
+    place_bar(app, true);
+}
+
+/// ツールの画面を開く (専用プロファイルのブラウザー。無ければ既定のブラウザー)
+fn open_screen(app: &Shared, app_id: &str, url: &str) {
+    let mut a = app.borrow_mut();
+    let cfg = BrowserConfig::load(&a.p.config_file());
+    let existing = a.sessions.get(app_id).and_then(|s| s.identity.clone());
+    let sess = browser::open(&a.p, &cfg, app_id, url, existing.as_ref(), None, &browser::open_with_default_browser);
+    if !sess.note.is_empty() {
+        a.detail = format!("{}: {}", a.name_of(app_id), sess.note);
+    }
+    a.sessions.insert(app_id.to_string(), sess);
+}
+
+fn close_screen(app: &Shared, app_id: &str) {
+    let sess = app.borrow_mut().sessions.remove(app_id);
+    if let Some(id) = sess.and_then(|s| s.identity) {
+        std::thread::spawn(move || { browser::close(&id, Duration::from_secs(3)); });
+    }
+}
+
+pub fn stop_tool(app: &Shared, app_id: &str, force: bool) {
+    let Some(tool) = app.borrow().tool(app_id) else { return };
+    app.borrow_mut().states.insert(app_id.to_string(), ToolState::Stopping);
+    refresh_bar(app);
+    // 止める順: 契約 v1・ツールの入口 (launcher_stop.bat) があるときは「止める → 止まったら画面を閉じる」(§6)。
+    // ほかは いまと同じ「画面を閉じる → 止める」
+    let stop_first = tool.contract == Contract::V1 || legacy::Entries::find(&tool).stop.is_some();
+    if !stop_first {
+        close_screen(app, app_id);
+    }
+    let (p, tr) = { let a = app.borrow(); (a.p.clone(), a.trace.clone()) };
+    let weak = app.borrow().bar.clone();
+    let handle = AppHandle::new(app);
+    std::thread::spawn(move || {
+        let r = tools::stop(&p, &tr, &tool, force);
+        let _ = weak.upgrade_in_event_loop(move |_| {
+            let Some(app) = handle.get() else { return };
+            let id = tool.app_id.clone();
+            match r {
+                Ok(s) if s.stopped => {
+                    if stop_first { close_screen(&app, &id); }
+                    app.borrow_mut().states.remove(&id);
+                }
+                Ok(s) if s.refused => {
+                    app.borrow_mut().states.insert(id.clone(), ToolState::Running);
+                    let app2 = app.clone();
+                    message(&app, NAME, &format!("{} を止めませんでした。\n{}\n\n実行中の処理を中断して、強制終了しますか? (保存していない内容や途中の処理は失われます)", tool.display_name, s.reason), &["止めない", "強制終了"], 1, move |i| {
+                        if i == 1 { stop_tool(&app2, &id, true); }
+                    });
+                }
+                Ok(s) => {
+                    app.borrow_mut().states.insert(id.clone(), ToolState::Error(format!("止められませんでした ({})", s.reason)));
+                    app.borrow_mut().incident = format!("{} を止められませんでした: {}", tool.display_name, s.reason);
+                }
+                Err(e) => { app.borrow_mut().states.insert(id.clone(), ToolState::Error(e.to_string())); }
+            }
+            refresh_bar(&app);
+            place_bar(&app, true);
+        });
+    });
+}
+
+/// 前から動いているツールを引き継ぐ (二重に起動しない)
+fn adopt_running(app: &Shared) {
+    let (p, list) = { let a = app.borrow(); (a.p.clone(), a.tools.clone()) };
+    if let Ok(found) = tools::adopt(&p, &list) {
+        let mut a = app.borrow_mut();
+        for id in found {
+            a.states.insert(id, ToolState::Running);
+            a.engaged = true;
+        }
+    }
+}
+
+// ------------------------------------------------------------------ 起動中の窓
+fn show_progress_soon(app: &Shared, app_id: &str) {
+    let app2 = app.clone();
+    let id = app_id.to_string();
+    Timer::single_shot(Duration::from_millis(400), move || {
+        let still = matches!(app2.borrow().states.get(&id), Some(ToolState::Starting(_)));
+        if !still || app2.borrow().progress_hidden || app2.borrow().progress.is_some() { return; }
+        let Ok(w) = ProgressWindow::new() else { return };
+        let name = app2.borrow().name_of(&id);
+        w.set_heading(format!("{name}を起動しています").into());
+        w.on_hide_clicked({ let app3 = app2.clone(); move || { let mut a = app3.borrow_mut(); a.progress_hidden = true; if let Some(p) = a.progress.take() { let _ = p.hide(); } } });
+        let _ = w.show();
+        if let Some(bar) = app2.borrow().bar.upgrade() {
+            native::set_owner(w.window(), bar.window());
+            // バーの上 (重ならない所) に出す
+            let bp = bar.window().position();
+            let (ax, ay, aw, ah) = screen::work_area();
+            let sz = w.window().size();
+            let x = (ax + (aw - sz.width as i32) / 2).max(ax);
+            let mut y = ay + (ah - sz.height as i32) / 2;
+            if y + sz.height as i32 + 40 > bp.y && y < bp.y + 80 { y = (bp.y - sz.height as i32 - 60).max(ay); }
+            w.window().set_position(slint::PhysicalPosition::new(x, y));
+        }
+        let mut a = app2.borrow_mut();
+        a.progress = Some(w);
+        a.progress_for = id.clone();
+        drop(a);
+        update_progress(&app2);
+    });
+}
+
+fn update_progress(app: &Shared) {
+    let a = app.borrow();
+    let Some(w) = &a.progress else { return };
+    let id = a.progress_for.clone();
+    let Some(ToolState::Starting(t0)) = a.states.get(&id).cloned() else { return };
+    let name = a.name_of(&id);
+    let tool = a.tool(&id);
+    let secs = t0.elapsed().as_secs();
+    let browser_step = tool.as_ref().map(|t| if t.contract == Contract::V1 { t.launch_mode == "browser" } else { t.ui_mode != "app" }).unwrap_or(true);
+    let mut labels = vec![format!("{name}の起動ファイルを実行する"), format!("{name}の準備ができるのを待つ")];
+    if browser_step { labels.push(format!("{name}の画面を開く")); }
+    let active = if secs < 1 { 0 } else { 1 };
+    let steps: Vec<Step> = labels.iter().enumerate().map(|(i, l)| Step { label: l.clone().into(), state: (if i < active { "done" } else if i == active { "active" } else { "pending" }).into() }).collect();
+    w.set_steps(model(steps));
+    w.set_elapsed(format!("{secs}秒 (最大{}秒まで待ちます)", START_TIMEOUT.as_secs()).into());
+}
+
+fn close_progress(app: &Shared, app_id: &str) {
+    let mut a = app.borrow_mut();
+    if a.progress_for == app_id {
+        if let Some(p) = a.progress.take() { let _ = p.hide(); }
+        a.progress_for.clear();
+    }
+}
+
+// ------------------------------------------------------------------ 見回り (生死・更新の印・新しい版)
+fn start_timers(app: &Shared) -> Vec<Timer> {
+    let mut timers = Vec::new();
+    // 1秒ごと: 状態の文の秒と起動中の窓
+    let t1 = Timer::default();
+    t1.start(TimerMode::Repeated, Duration::from_secs(1), { let app = app.clone(); move || {
+        if app.borrow().states.values().any(|s| matches!(s, ToolState::Starting(_))) { refresh_bar(&app); update_progress(&app); }
+        place_bar(&app, false);
+    } });
+    timers.push(t1);
+    // 5秒ごと: 動いているツールが生きているか (閉じたツールにすぐ気づく)
+    let t2 = Timer::default();
+    t2.start(TimerMode::Repeated, Duration::from_secs(5), { let app = app.clone(); move || poll_health(&app) });
+    timers.push(t2);
+    // 30秒ごと: 更新の印 (全 PC で止める・ランチャーの更新)
+    let t3 = Timer::default();
+    t3.start(TimerMode::Repeated, Duration::from_secs(30), { let app = app.clone(); move || poll_marks(&app) });
+    timers.push(t3);
+    poll_marks(app);
+    // 10分ごと: 新しい版 (current.txt)。勝手には閉じない
+    let t4 = Timer::default();
+    t4.start(TimerMode::Repeated, Duration::from_secs(600), { let app = app.clone(); move || {
+        let n = { let a = app.borrow(); if a.trial { None } else { deploy::newer_version(&a.p, VERSION) } };
+        app.borrow_mut().newer = n;
+        refresh_bar(&app);
+    } });
+    timers.push(t4);
+    timers
+}
+
+fn poll_health(app: &Shared) {
+    let (p, list) = {
+        let a = app.borrow();
+        let ids = a.running_ids();
+        (a.p.clone(), a.tools.iter().filter(|t| ids.contains(&t.app_id)).cloned().collect::<Vec<_>>())
+    };
+    if list.is_empty() { return; }
+    let weak = app.borrow().bar.clone();
+    let handle = AppHandle::new(app);
+    std::thread::spawn(move || {
+        let records = runstate::read_all(&p.running_state());
+        let dead: Vec<String> = list.iter().filter(|t| {
+            if t.contract == Contract::V1 {
+                launcher::contract::status(&launcher::contract::Spec::from_tool(t)).code == Some(1)
+            } else {
+                let c = legacy::check(t, records.get(&t.app_id));
+                c.state == legacy::State::Stopped
+            }
+        }).map(|t| t.app_id.clone()).collect();
+        if dead.is_empty() { return; }
+        let _ = weak.upgrade_in_event_loop(move |_| {
+            let Some(app) = handle.get() else { return };
+            for id in dead {
+                if !matches!(app.borrow().states.get(&id), Some(ToolState::Running)) { continue; }
+                app.borrow_mut().states.remove(&id);
+                close_screen(&app, &id);
+                let p = app.borrow().p.clone();
+                let _ = runstate::remove(&p.running_state(), &id);
+            }
+            refresh_bar(&app);
+            place_bar(&app, true);
+        });
+    });
+}
+
+fn poll_marks(app: &Shared) {
+    let (master, list) = { let a = app.borrow(); (a.master_path(), a.tools.clone()) };
+    let Some(master) = master else { return };
+    let weak = app.borrow().bar.clone();
+    let handle = AppHandle::new(app);
+    std::thread::spawn(move || {
+        let Ok(marks) = fleet::under_maintenance(&master) else { return };
+        let force: Vec<String> = list.iter().filter(|t| marks_for_tool(&marks, t).is_some()).filter(|t| fleet::take_force_request(&master, &marks_for_tool(&marks, t).unwrap()).unwrap_or(false)).map(|t| t.app_id.clone()).collect();
+        let _ = weak.upgrade_in_event_loop(move |_| {
+            let Some(app) = handle.get() else { return };
+            apply_marks(&app, &master, &marks, &force);
+        });
+    });
+}
+
+/// そのツールにあたる印 (アプリID か、起動ファイルの道が同じ)
+fn marks_for_tool(marks: &BTreeMap<String, fleet::Mark>, t: &Tool) -> Option<String> {
+    if marks.contains_key(&t.app_id) { return Some(t.app_id.clone()); }
+    let mine = fleet::normalize(&t.start_command);
+    marks.iter().find(|(k, m)| k.as_str() != fleet::LAUNCHER_MARK && !m.start_command.is_empty()
+        && launcher::master::MasterTool { start_command: m.start_command.clone(), ..Default::default() }.candidates().iter().any(|c| fleet::normalize(c) == mine))
+        .map(|(k, _)| k.clone())
+}
+
+fn apply_marks(app: &Shared, master: &Path, marks: &BTreeMap<String, fleet::Mark>, force: &[String]) {
+    let list = app.borrow().tools.clone();
+    let mut blocked = BTreeMap::new();
+    for t in &list {
+        if let Some(k) = marks_for_tool(marks, t) {
+            let m = &marks[&k];
+            blocked.insert(t.app_id.clone(), format!("{} から・{}", &m.started_at.get(..16).unwrap_or(&m.started_at), m.started_by));
+            let state = app.borrow().states.get(&t.app_id).cloned();
+            let reported = fleet::my_report(master, &k).ok().flatten();
+            match state {
+                Some(ToolState::Running) => {
+                    let forced = force.contains(&t.app_id);
+                    if reported.as_ref().map(|r| r.state != fleet::BUSY).unwrap_or(true) || forced {
+                        let _ = fleet::report(master, &k, fleet::WAITING, "止めています");
+                        stop_for_update(app, t.clone(), master.to_path_buf(), k.clone(), forced);
+                    }
+                }
+                None | Some(ToolState::Idle) | Some(ToolState::Error(_)) => {
+                    if reported.is_none() { let _ = fleet::report(master, &k, fleet::NOT_RUNNING, ""); }
+                }
+                _ => {}
+            }
+        }
+    }
+    let launcher_mark = marks.contains_key(fleet::LAUNCHER_MARK);
+    let was = app.borrow().launcher_mark;
+    {
+        let mut a = app.borrow_mut();
+        a.blocked = blocked;
+        a.launcher_mark = launcher_mark;
+    }
+    refresh_bar(app);
+    if launcher_mark && !was && !app.borrow().trial {
+        close_for_update(app, master);
+    }
+}
+
+fn stop_for_update(app: &Shared, tool: Tool, master: PathBuf, key: String, force: bool) {
+    let (p, tr) = { let a = app.borrow(); (a.p.clone(), a.trace.clone()) };
+    app.borrow_mut().states.insert(tool.app_id.clone(), ToolState::Stopping);
+    let weak = app.borrow().bar.clone();
+    let handle = AppHandle::new(app);
+    std::thread::spawn(move || {
+        let r = tools::stop(&p, &tr, &tool, force);
+        let (state, msg) = match &r {
+            Ok(s) if s.stopped => (fleet::STOPPED, String::new()),
+            Ok(s) if s.refused => (fleet::BUSY, s.reason.clone()),
+            Ok(s) => (fleet::FAILED, s.reason.clone()),
+            Err(e) => (fleet::FAILED, e.to_string()),
+        };
+        let _ = fleet::report(&master, &key, state, &msg);
+        let _ = weak.upgrade_in_event_loop(move |_| {
+            let Some(app) = handle.get() else { return };
+            if state == fleet::STOPPED {
+                close_screen(&app, &tool.app_id);
+                app.borrow_mut().states.remove(&tool.app_id);
+            } else {
+                app.borrow_mut().states.insert(tool.app_id.clone(), ToolState::Running);
+                if state == fleet::BUSY {
+                    app.borrow_mut().detail = format!("{} は管理者が更新のため止めようとしていますが、処理中のため待っています ({msg})。処理が終わったら［ツール停止］で止めてください。", tool.display_name);
+                }
+            }
+            refresh_bar(&app);
+        });
+    });
+}
+
+/// ランチャーの更新の印: 待ち番を起こしてから閉じる (設定画面を開いているときは待つ)
+fn close_for_update(app: &Shared, master: &Path) {
+    if app.borrow().settings_open {
+        let _ = fleet::report(master, fleet::LAUNCHER_MARK, fleet::WAITING, "［設定］を開いているので、閉じるのを待っています");
+        return;
+    }
+    let p = app.borrow().p.clone();
+    let waiter_src = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(if cfg!(windows) { "launcher-waiter.exe" } else { "launcher-waiter" })));
+    let started = waiter_src.filter(|w| w.is_file()).map(|w| {
+        // 待ち番はローカルへ写して動かす (更新の途中の共有フォルダーのファイルを使わない)
+        let local = p.local_dir("runtime").join(w.file_name().unwrap());
+        let _ = std::fs::copy(&w, &local);
+        let start_vbs = p.home.join("Start.vbs");
+        let command = serde_json::to_string(&vec!["wscript.exe".to_string(), start_vbs.to_string_lossy().into_owned()]).unwrap();
+        let mut cmd = std::process::Command::new(&local);
+        cmd.args(["--master", &master.to_string_lossy(), "--command", &command, "--pid-file", &p.local_dir("runtime").join("waiter.pid").to_string_lossy()]);
+        launcher::process::detach(&mut cmd);
+        cmd.spawn().is_ok()
+    }).unwrap_or(false);
+    let _ = fleet::report(master, fleet::LAUNCHER_MARK, fleet::CLOSED, if started { "閉じました (更新が終わると起動し直します)" } else { "閉じました (待ち番を起こせませんでした。手で起動してください)" });
+    app.borrow().trace.event(&Event { kind: "ランチャーの更新のため閉じる".into(), result: trace::INFO.into(), ..Default::default() });
+    let _ = slint::quit_event_loop();
+}
+
+// ------------------------------------------------------------------ 終了・詳細・版・設定
+fn request_quit(app: &Shared) {
+    if app.borrow().settings_open {
+        if let Some(w) = settings_ctl::current() { native::raise(w.window()); }
+        return;
+    }
+    let running: Vec<String> = { let a = app.borrow(); a.running_ids().iter().map(|i| a.name_of(i)).collect() };
+    let starting: Vec<String> = { let a = app.borrow(); a.states.iter().filter(|(_, s)| matches!(s, ToolState::Starting(_))).map(|(i, _)| a.name_of(i)).collect() };
+    if running.is_empty() && starting.is_empty() {
+        app.borrow().trace.event(&Event { kind: "ランチャー終了".into(), result: trace::INFO.into(), ..Default::default() });
+        let _ = slint::quit_event_loop();
+        return;
+    }
+    let mut lines = Vec::new();
+    if !running.is_empty() { lines.push(format!("動いているツール: {}", running.join("、"))); }
+    if !starting.is_empty() { lines.push(format!("起動中のツール: {}", starting.join("、"))); }
+    let text = format!("{}\n\n「ツールも終了」… ツールも終了してからランチャーを閉じる\n「ランチャーだけ閉じる」… ツールは動かしたまま閉じる (画面もそのまま使えます。次に起動したとき引き継ぎます)", lines.join("\n"));
+    let app2 = app.clone();
+    message(app, NAME, &text, &["キャンセル", "ランチャーだけ閉じる", "ツールも終了"], -1, move |i| match i {
+        1 => { app2.borrow().trace.event(&Event { kind: "ランチャー終了".into(), result: trace::INFO.into(), cause: "ツールは動かしたまま".into(), ..Default::default() }); let _ = slint::quit_event_loop(); }
+        2 => {
+            app2.borrow_mut().closing = true;
+            for id in app2.borrow().running_ids() { stop_tool(&app2, &id, false); }
+            let app3 = app2.clone();
+            let t = Timer::default();
+            let deadline = Instant::now() + Duration::from_secs(60);
+            t.start(TimerMode::Repeated, Duration::from_millis(500), move || {
+                let left = app3.borrow().states.values().any(|s| matches!(s, ToolState::Running | ToolState::Stopping));
+                if !left || Instant::now() > deadline { let _ = slint::quit_event_loop(); }
+            });
+            std::mem::forget(t);
+        }
+        _ => {}
+    });
+}
+
+fn show_detail(app: &Shared) {
+    let (d, i) = { let a = app.borrow(); (if a.detail.is_empty() { "読んでほしい案内はありません。".into() } else { a.detail.clone() }, a.incident.clone()) };
+    let Ok(w) = crate::DetailWindow::new() else { return };
+    w.set_detail(d.into());
+    w.set_incident(i.into());
+    let weak = w.as_weak();
+    w.on_close_clicked(move || { if let Some(w) = weak.upgrade() { let _ = w.hide(); } });
+    let _ = w.show();
+    if let Some(bar) = app.borrow().bar.upgrade() { native::set_owner(w.window(), bar.window()); }
+    keep(w);
+}
+
+fn show_version(app: &Shared) {
+    let a = app.borrow();
+    let current = match deploy::read_current(&a.p) { deploy::Current::Version(v) => v, deploy::Current::Python => "python (Python 版)".into(), deploy::Current::Unreadable(why) => format!("読めません ({why})") };
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+    let info = format!("動いている版: {VERSION} (Rust 版)\n共有の current.txt: {current}{}\n実行ファイル: {exe}\nホーム: {}\nローカル: {}{}{}",
+        a.newer.as_ref().map(|n| format!("  → 新しい版 {n} があります (次に起動すると使います)")).unwrap_or_default(),
+        a.p.home.display(), a.p.local.display(), if a.trial { "\n【試し】写しで動いています。本物の設定DB・マスタには書きません" } else { "" },
+        if a.offline { "\n共有フォルダーにつながらないので、前の版で起動しています" } else { "" });
+    drop(a);
+    let Ok(w) = crate::VersionWindow::new() else { return };
+    w.set_info(info.into());
+    let weak = w.as_weak();
+    w.on_close_clicked(move || { if let Some(w) = weak.upgrade() { let _ = w.hide(); } });
+    let _ = w.show();
+    if let Some(bar) = app.borrow().bar.upgrade() { native::set_owner(w.window(), bar.window()); }
+    keep(w);
+}
+
+/// ［設定］: 管理者パスワード (1回だけ聞く) → 設定画面
+fn open_settings(app: &Shared) {
+    if app.borrow().settings_open {
+        if let Some(w) = settings_ctl::current() { native::raise(w.window()); }
+        return;
+    }
+    if app.borrow().password_ok {
+        settings_ctl::open(app);
+        return;
+    }
+    let path = app.borrow().p.password_file();
+    let Ok(w) = PasswordWindow::new() else { return };
+    let weak = w.as_weak();
+    let app2 = app.clone();
+    w.on_ok(move || {
+        let Some(w) = weak.upgrade() else { return };
+        let text = w.get_value().to_string();
+        if distribution::verify_password(&path, &text) {
+            app2.borrow_mut().password_ok = true;
+            let default_used = distribution::is_default_password_in_use(&path, &text);
+            let _ = w.hide();
+            settings_ctl::open(&app2);
+            if default_used {
+                message(&app2, "管理者パスワード", "既定のパスワードのまま使われています。\n既定のパスワードは説明書とプログラムに書いてあり、誰でも読めます。［設定］の「管理者パスワード」で変えてください。", &["あとで"], -1, |_| {});
+            }
+        } else {
+            let state = distribution::password_state(&path);
+            w.set_problem(match state { PasswordState::Broken(why) => format!("password.json が壊れているため確かめられません ({why})。配布先フォルダの password.json を直してください").into(), _ => "パスワードが違います".into() });
+            w.set_value("".into());
+        }
+    });
+    let weak2 = w.as_weak();
+    w.on_cancel(move || { if let Some(w) = weak2.upgrade() { let _ = w.hide(); } });
+    let _ = w.show();
+    if let Some(bar) = app.borrow().bar.upgrade() { native::set_owner(w.window(), bar.window()); }
+    keep(w);
+}
+
+/// ツールの並びを設定DB から読み直す (設定画面で保存したあと)
+pub fn reload_tools(app: &Shared) {
+    let s = app.borrow().settings();
+    if let Some(s) = s {
+        let mut tools = s.all_tools(false).unwrap_or_default();
+        tools.sort_by_key(|t| (t.order_no, t.display_name.clone()));
+        app.borrow_mut().tools = tools;
+    }
+    refresh_bar(app);
+}
+
+// ------------------------------------------------------------------ 小さな道具
+/// 確かめ・知らせの窓。answered に押したボタンの番号 (閉じたら -1) を渡す
+pub fn message(app: &Shared, heading: &str, text: &str, buttons: &[&str], danger: i32, answered: impl Fn(i32) + 'static) {
+    let Ok(w) = MessageWindow::new() else { return };
+    w.set_heading(heading.into());
+    w.set_message(text.into());
+    w.set_buttons(model(buttons.iter().map(|b| SharedString::from(*b)).collect()));
+    w.set_danger(danger);
+    let weak = w.as_weak();
+    let answered = Rc::new(answered);
+    let a2 = answered.clone();
+    w.on_answered(move |i| { if let Some(w) = weak.upgrade() { let _ = w.hide(); } a2(i); });
+    let weak2 = w.as_weak();
+    w.window().on_close_requested(move || { if weak2.upgrade().is_some() { answered(-1); } slint::CloseRequestResponse::HideWindow });
+    let _ = w.show();
+    let owner = settings_ctl::current().map(|s| s.as_weak());
+    if let Some(s) = owner.and_then(|o| o.upgrade()) { native::set_owner(w.window(), s.window()); }
+    else if let Some(bar) = app.borrow().bar.upgrade() { native::set_owner(w.window(), bar.window()); }
+    keep(w);
+}
+
+thread_local! {
+    static KEEP: RefCell<Vec<Box<dyn std::any::Any>>> = RefCell::new(Vec::new());
+}
+
+/// 窓を、閉じるまで手放さない
+pub fn keep<T: 'static>(w: T) {
+    KEEP.with(|k| {
+        let mut k = k.borrow_mut();
+        if k.len() > 40 { k.drain(..20); }
+        k.push(Box::new(w));
+    });
+}
+
+/// 別のスレッドから画面のスレッドへ戻ったときに、App を取り出す
+#[derive(Clone)]
+pub struct AppHandle(());
+
+thread_local! {
+    static APP: RefCell<Option<Shared>> = RefCell::new(None);
+}
+
+impl AppHandle {
+    pub fn new(app: &Shared) -> Self {
+        APP.with(|a| { if a.borrow().is_none() { *a.borrow_mut() = Some(app.clone()); } });
+        AppHandle(())
+    }
+    pub fn get(&self) -> Option<Shared> {
+        APP.with(|a| a.borrow().clone())
+    }
+}
+
+#[allow(dead_code)]
+fn identity_text(id: &Identity) -> String {
+    format!("{}", id.pid)
+}
+
+#[allow(dead_code)]
+fn count<T>(m: &ModelRc<T>) -> usize {
+    m.row_count()
+}

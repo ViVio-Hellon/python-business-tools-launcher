@@ -1,19 +1,44 @@
 // 設定画面。並びは Python 版 (launcher/ui/settings_dialog.py) と同じ:
 //   左: 見出し (ツール / PCごとの表示 / この端末 / 記録・配布 / 管理者パスワード)
 //   右: その中身。下: いまのマスタとこの端末の行 … ［保存］［キャンセル］(いつも見えている)
+// 項目と場所の対応は docs/段階C5_項目一覧.md
 import { Theme } from "theme.slint";
 import { FlatButton, BigCheck, Field } from "widgets.slint";
-import { ScrollView } from "std-widgets.slint";
+import { ScrollView, ComboBox, SpinBox } from "std-widgets.slint";
 
 export struct ToolItem {
     name: string,
     app-id: string,
     entry: string,      // "start.bat" など
     present: bool,      // この端末に起動ファイルがある
+    deleted: bool,      // 「保存するときにこのツールを消す」
+    blocked: bool,      // 更新中
+}
+
+// 右に出す、選んだツールの詳しい設定
+export struct ToolDetail {
+    name: string,
+    app-id: string,
+    enabled: bool,             // この端末のバーに出す
+    delete: bool,              // 保存するときにこのツールを消す
+    start-command: string,
+    place: string,             // この端末にある / ない の文
+    place-ok: bool,
+    v1: bool,                  // 契約の版: 新方式
+    mode: string,              // 新方式の使うモード: "desktop" / "browser"
+    port: string,
+    start-args: string,
+    stop-method: int,          // 0 auto / 1 stop_bat / 2 shutdown_api / 3 close_window / 4 pid
+    ui-mode: int,              // 0 自動 / 1 ブラウザー / 2 アプリの窓
+    note: string,              // 補足 (起動引数の勧めの理由など)
+    hint: string,              // ヒント (橙)
+    pcs: string,               // 出す PC
+    blocked: bool,             // 更新中
+    blocked-text: string,
 }
 
 export struct MatrixTool {
-    letter: string,     // 見出しの1文字
+    letter: string,
     color: color,
     name: string,
     present: bool,
@@ -21,12 +46,19 @@ export struct MatrixTool {
 
 export struct PcRow {
     no: int,
-    me: bool,           // この端末の行 (★)
+    me: bool,
     login: string,
     pc: string,
     note: string,
     checks: [bool],
     enabled: bool,
+    deleted: bool,      // × を押した (保存するまで書かない。元に戻せる)
+}
+
+export struct Mark {
+    name: string,
+    text: string,       // いつから・誰が
+    app-id: string,
 }
 
 component NavItem inherits Rectangle {
@@ -35,14 +67,16 @@ component NavItem inherits Rectangle {
     callback clicked();
     height: 40px;
     background: root.selected ? Theme.nav-selected : touch.has-hover ? #222b36 : transparent;
-    Text {
-        x: 16px;
-        text: root.text;
-        color: Theme.fg;
-        font-size: Theme.font-size;
-        vertical-alignment: center;
-    }
+    Text { x: 16px; text: root.text; color: Theme.fg; font-size: Theme.font-size; vertical-alignment: center; }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Wrap inherits Text {
+    color: Theme.muted;
+    font-size: Theme.font-size-small;
+    wrap: word-wrap;
+    min-width: 0px;
+    horizontal-stretch: 1;
 }
 
 component SectionTitle inherits VerticalLayout {
@@ -50,46 +84,91 @@ component SectionTitle inherits VerticalLayout {
     in property <string> text;
     spacing: 2px;
     Text { text: root.title; color: Theme.fg; font-weight: 700; font-size: 15px; }
-    Text { text: root.text; color: Theme.muted; font-size: Theme.font-size-small; wrap: word-wrap; min-width: 0px; }
+    if root.text != "": Wrap { text: root.text; }
 }
 
+component Label inherits Text {
+    color: Theme.fg;
+    font-size: Theme.font-size;
+    vertical-alignment: center;
+}
+
+// 2つから選ぶ (新方式 / 旧方式 など)。押した方が緑
+component Segment inherits HorizontalLayout {
+    in property <string> left;
+    in property <string> right;
+    in-out property <bool> left-on;
+    callback changed();
+    spacing: 0px;
+    alignment: start;
+    FlatButton { text: root.left; base: root.left-on ? Theme.save-bg : Theme.button-bg; hover: root.left-on ? #2c9c6b : Theme.button-hover; bold: root.left-on; pad-x: 14px; clicked => { root.left-on = true; root.changed(); } }
+    FlatButton { text: root.right; base: !root.left-on ? Theme.save-bg : Theme.button-bg; hover: !root.left-on ? #2c9c6b : Theme.button-hover; bold: !root.left-on; pad-x: 14px; clicked => { root.left-on = false; root.changed(); } }
+}
+
+component CheckLine inherits HorizontalLayout {
+    in property <string> text;
+    in-out property <bool> checked;
+    callback toggled();
+    spacing: 8px;
+    alignment: start;
+    VerticalLayout { alignment: center; BigCheck { checked <=> root.checked; toggled => { root.toggled(); } } }
+    Label { text: root.text; }
+}
+
+// ---------------------------------------------------------------- ツール
 component ToolsSection inherits Rectangle {
+    in property <string> intro;
     in property <[ToolItem]> tools;
-    in-out property <int> selected: 0;
-    in-out property <string> name;
-    in-out property <string> start-command;
-    in-out property <string> port;
-    in-out property <string> start-args;
+    in-out property <int> selected;
+    in-out property <ToolDetail> detail;
+    in property <bool> has-master;
+    in property <bool> master-changed;          // マスタの場所を変えた (保存してから使える)
+    in property <bool> launcher-marked;
+    in property <string> launcher-mark-text;
+    in property <[Mark]> marks;
+    callback select(int);
+    callback add-tool();
+    callback move-tool(int);
+    callback browse();
+    callback recommend();
+    callback detail-changed();
+    callback contract-changed();
+    callback begin-tool-update();
+    callback show-tool-update();
+    callback begin-launcher-update();
+    callback show-launcher-update();
+    callback end-mark(string);
+
     VerticalLayout {
         padding: 16px;
         spacing: 10px;
-        SectionTitle {
-            title: "ツール";
-            text: "全PCで同じツールの一覧です (ツール管理マスタに書きます)。どのPCに出すかは［PCごとの表示］で決めます。一覧で選ぶと右に詳しい設定が出ます。";
-        }
+        SectionTitle { title: "ツール"; text: root.intro; }
         HorizontalLayout {
             spacing: 16px;
+            vertical-stretch: 1;
             // 左: ツールの一覧
             VerticalLayout {
-                width: 330px;
+                width: 300px;
                 spacing: 8px;
                 Rectangle {
                     background: Theme.panel;
                     vertical-stretch: 1;
                     ScrollView {
                         VerticalLayout {
+                            alignment: start;
                             for t[i] in root.tools: Rectangle {
-                                height: 57px;
+                                height: 52px;
                                 background: i == root.selected ? Theme.panel-selected : ta.has-hover ? #333f4e : transparent;
-                                Text { x: 14px; y: 10px; text: t.name; color: Theme.fg; font-weight: 700; font-size: Theme.font-size; }
-                                Text { x: 14px; y: 32px; text: t.app-id + "・" + t.entry; color: Theme.muted; font-size: Theme.font-size-small; }
+                                Text { x: 14px; y: 8px; text: t.name + (t.blocked ? " (更新中)" : ""); color: t.deleted ? Theme.muted : Theme.fg; font-weight: 700; font-size: Theme.font-size; }
+                                if t.deleted: Rectangle { x: 14px; y: 18px; width: 120px; height: 1px; background: Theme.state-error; }
+                                Text { x: 14px; y: 30px; text: t.app-id + "・" + t.entry; color: Theme.muted; font-size: Theme.font-size-small; }
                                 Text {
-                                    x: parent.width - self.width - 14px; y: 10px;
-                                    text: t.present ? "ある" : "なし";
-                                    color: t.present ? Theme.ok : Theme.hint;
+                                    x: parent.width - self.width - 14px; y: 8px;
+                                    text: t.deleted ? "消す" : t.present ? "ある" : "なし";
+                                    color: t.deleted ? Theme.state-error : t.present ? Theme.ok : Theme.hint;
                                     font-size: Theme.font-size-small;
                                 }
-                                ta := TouchArea { mouse-cursor: pointer; clicked => { root.selected = i; } }
+                                ta := TouchArea { mouse-cursor: pointer; clicked => { root.select(i); } }
                             }
                         }
                     }
@@ -97,162 +176,461 @@ component ToolsSection inherits Rectangle {
                 HorizontalLayout {
                     spacing: 8px;
                     alignment: start;
-                    FlatButton { text: "＋ ツールを追加"; pad-x: 16px; }
-                    FlatButton { text: "↑"; pad-x: 16px; }
-                    FlatButton { text: "↓"; pad-x: 16px; }
+                    FlatButton { text: "＋ ツールを追加"; pad-x: 16px; clicked => { root.add-tool(); } }
+                    FlatButton { text: "↑"; pad-x: 16px; clicked => { root.move-tool(-1); } }
+                    FlatButton { text: "↓"; pad-x: 16px; clicked => { root.move-tool(1); } }
                 }
             }
             // 右: 選んだツールの詳しい設定
-            VerticalLayout {
-                spacing: 8px;
+            ScrollView {
                 horizontal-stretch: 1;
-                HorizontalLayout {
-                    spacing: 8px;
+                if root.tools.length == 0: Wrap { text: "まだツールがありません。\n［＋ ツールを追加］で、ツールの起動ファイル (start.bat / Start.vbs / exe) を選んでください。"; }
+                if root.tools.length > 0: VerticalLayout {
+                    spacing: 7px;
                     alignment: start;
-                    Text { text: "表示名"; color: Theme.fg; font-size: Theme.font-size; vertical-alignment: center; }
-                    Field { text <=> root.name; field-width: 180px; }
-                    Text { text: "アプリID " + root.tools[root.selected].app-id; color: Theme.muted; font-size: Theme.font-size-small; vertical-alignment: center; min-width: 0px; overflow: elide; horizontal-stretch: 1; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Label { text: "表示名"; }
+                        Field { text <=> root.detail.name; field-width: 180px; edited => { root.detail-changed(); } }
+                        Text { text: "アプリID " + root.detail.app-id; color: Theme.muted; font-size: Theme.font-size-small; vertical-alignment: center; min-width: 0px; overflow: elide; horizontal-stretch: 1; }
+                    }
+                    HorizontalLayout {
+                        spacing: 20px;
+                        alignment: start;
+                        CheckLine { text: "この端末のバーに出す"; checked <=> root.detail.enabled; toggled => { root.detail-changed(); } }
+                        CheckLine { text: "保存するときにこのツールを消す"; checked <=> root.detail.delete; toggled => { root.detail-changed(); } }
+                    }
+                    Text { text: "起動ファイル (start.bat / Start.vbs / exe)"; color: Theme.fg; font-size: Theme.font-size-small; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Field { text <=> root.detail.start-command; field-width: 0px; horizontal-stretch: 1; min-width: 200px; edited => { root.detail-changed(); } }
+                        FlatButton { text: "参照"; clicked => { root.browse(); } }
+                    }
+                    Wrap { text: "デスクトップの中は %DESKTOP%、ユーザーのフォルダーの中は %USERPROFILE% と書きます (［参照］で選ぶと自動でそう書きます)。ログインIDが違う PC でも、その PC のデスクトップを探します。置き場所がほかにも違うときは、; で区切っていくつも書けます (その PC にある最初のものを使います)"; }
+                    Text { text: root.detail.place; color: root.detail.place-ok ? Theme.ok : Theme.hint; font-size: Theme.font-size-small; wrap: word-wrap; }
+                    // 契約の版・使うモード (新)
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        Label { text: "契約の版"; width: 70px; }
+                        Segment { left: "新方式"; right: "旧方式"; left-on <=> root.detail.v1; changed => { root.contract-changed(); } }
+                        Text { text: root.detail.v1 ? "連携契約 v1 (EXE を直接起動して、準備ができた知らせを受け取ります)" : "いまの方式 (起動ファイル・ポート・stop.bat)"; color: Theme.muted; font-size: Theme.font-size-small; vertical-alignment: center; min-width: 0px; wrap: word-wrap; horizontal-stretch: 1; }
+                    }
+                    if root.detail.v1: HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        Label { text: "使うモード"; width: 70px; }
+                        Segment { left: "デスクトップ版"; right: "ブラウザ版"; left-on: root.detail.mode != "browser"; changed => { root.detail.mode = self.left-on ? "desktop" : "browser"; root.detail-changed(); } }
+                    }
+                    // 旧方式のときだけ: ポート・起動引数・停止方法・画面 (いまと同じ)
+                    if !root.detail.v1: HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Label { text: "ポート"; }
+                        Field { text <=> root.detail.port; field-width: 64px; edited => { root.detail-changed(); } }
+                        Label { text: "起動引数"; }
+                        Field { text <=> root.detail.start-args; field-width: 160px; edited => { root.detail-changed(); } }
+                        FlatButton { text: "自動"; clicked => { root.recommend(); } }
+                    }
+                    if !root.detail.v1: HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Label { text: "停止方法"; }
+                        ComboBox { model: ["auto", "stop_bat", "shutdown_api", "close_window", "pid"]; current-index <=> root.detail.stop-method; selected => { root.detail-changed(); } }
+                        Label { text: "画面"; }
+                        ComboBox { model: ["自動", "ブラウザー", "アプリの窓"]; current-index <=> root.detail.ui-mode; selected => { root.detail-changed(); } }
+                    }
+                    if root.detail.note != "": Wrap { text: root.detail.note; }
+                    if root.detail.hint != "": Wrap { text: root.detail.hint; color: Theme.hint; }
+                    if root.detail.pcs != "": Wrap { text: root.detail.pcs; color: Theme.fg; }
+                    if root.has-master: VerticalLayout {
+                        spacing: 6px;
+                        padding-top: 6px;
+                        Text { text: "ツールの更新 (共有サーバーのフォルダーを上書きするとき)"; color: Theme.fg; font-weight: 700; font-size: Theme.font-size; wrap: word-wrap; }
+                        if root.master-changed: Wrap { text: "ツール管理マスタの場所を変えました。保存してから使えます"; color: Theme.hint; }
+                        if !root.master-changed: HorizontalLayout {
+                            spacing: 10px;
+                            alignment: start;
+                            if !root.detail.blocked: FlatButton { text: "更新のため全 PC で止める"; pad-x: 14px; pad-y: 7px; clicked => { root.begin-tool-update(); } }
+                            if root.detail.blocked: FlatButton { text: "更新の状況を見る"; pad-x: 14px; pad-y: 7px; base: Theme.attention-bg; clicked => { root.show-tool-update(); } }
+                            Wrap { text: root.detail.blocked ? root.detail.blocked-text : "各 PC のランチャーがこのツールを止め、返事を書きます"; vertical-alignment: center; }
+                        }
+                    }
                 }
-                Text { text: "起動ファイル (start.bat / Start.vbs / exe)"; color: Theme.fg; font-size: Theme.font-size-small; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Field { text <=> root.start-command; field-width: 0px; horizontal-stretch: 1; min-width: 200px; }
-                    FlatButton { text: "参照"; }
-                }
-                Text {
-                    text: "デスクトップの中は %DESKTOP%、ユーザーのフォルダーの中は %USERPROFILE% と書きます。置き場所が PC によって違うときは ; で区切っていくつも書けます (その PC にある最初のものを使います)";
-                    color: Theme.muted; font-size: Theme.font-size-small; wrap: word-wrap; min-width: 0px;
-                }
-                Text { text: "この端末にあります"; color: Theme.ok; font-size: Theme.font-size-small; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    Text { text: "ポート"; color: Theme.fg; font-size: Theme.font-size; vertical-alignment: center; }
-                    Field { text <=> root.port; field-width: 64px; }
-                    Text { text: "起動引数"; color: Theme.fg; font-size: Theme.font-size; vertical-alignment: center; }
-                    Field { text <=> root.start-args; field-width: 160px; }
-                    FlatButton { text: "自動"; }
-                }
-                Text {
-                    text: "ヒント: 停止方法は「自動」のままで大丈夫です (［ツール停止］で、ツールに付いている stop.bat を実行して止めます)";
-                    color: Theme.hint; font-size: Theme.font-size-small; wrap: word-wrap; min-width: 0px;
-                }
-                Rectangle { vertical-stretch: 1; }
-                Text { text: "ツールの更新 (共有サーバーのフォルダーを上書きするとき)"; color: Theme.fg; font-weight: 700; font-size: Theme.font-size; min-width: 0px; overflow: elide; }
+            }
+        }
+        // ランチャーの更新・更新中のツール (マスタを使うとき)
+        Rectangle {
+            background: #18202a;
+            VerticalLayout {
+                padding: 10px;
+                spacing: 6px;
                 HorizontalLayout {
                     spacing: 10px;
-                    alignment: start;
-                    FlatButton { text: "更新のため全 PC で止める"; pad-x: 14px; pad-y: 7px; }
-                    Text { text: "各 PC のランチャーがこのツールを止め、返事を書きます"; color: Theme.muted; font-size: Theme.font-size-small; vertical-alignment: center; min-width: 0px; overflow: elide; horizontal-stretch: 1; }
+                    Text { text: "ランチャーの更新"; color: Theme.fg; font-weight: 700; font-size: Theme.font-size; vertical-alignment: center; }
+                    if !root.has-master: Wrap { text: "ツール管理マスタを使うと、全 PC のランチャーを閉じて更新できます"; vertical-alignment: center; }
+                    if root.has-master && root.master-changed: Wrap { text: "ツール管理マスタの場所を変えました。保存してから使えます"; color: Theme.hint; vertical-alignment: center; }
+                    if root.has-master && !root.master-changed && !root.launcher-marked: FlatButton { text: "ランチャーの更新のため全 PC で閉じる"; clicked => { root.begin-launcher-update(); } }
+                    if root.has-master && !root.master-changed && !root.launcher-marked: Wrap { text: "各 PC のランチャーを閉じます (ツールは止めません)。上書きが終わったら［更新を終える］で、各 PC のランチャーが自動で起動し直します"; vertical-alignment: center; }
+                    if root.launcher-marked: FlatButton { text: "更新の状況を見る"; base: Theme.attention-bg; clicked => { root.show-launcher-update(); } }
+                    if root.launcher-marked: Wrap { text: root.launcher-mark-text; color: Theme.hint; vertical-alignment: center; }
+                }
+                if root.has-master: HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: "更新中のツール"; color: Theme.fg; font-weight: 700; font-size: Theme.font-size; vertical-alignment: center; }
+                    if root.marks.length == 0: Wrap { text: "ありません (どの PC でも、全部のツールを起動できます)"; vertical-alignment: center; }
+                    if root.marks.length > 0: VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        for m in root.marks: HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: m.name; color: Theme.hint; font-weight: 700; font-size: Theme.font-size-small; vertical-alignment: center; }
+                            Wrap { text: m.text; vertical-alignment: center; }
+                            FlatButton { text: "更新を終える"; font-size: Theme.font-size-small; clicked => { root.end-mark(m.app-id); } }
+                        }
+                        Wrap { text: "更新中のツールは、どの PC でも起動しません。上書きが終わっていれば［更新を終える］を押してください"; }
+                    }
                 }
             }
         }
     }
+}
+
+// ---------------------------------------------------------------- PCごとの表示
+component Cell inherits Rectangle {
+    in property <string> text;
+    in property <bool> bold;
+    in property <color> text-color: Theme.fg;
+    height: 37px;
+    Text { x: 6px; width: parent.width - 8px; text: root.text; color: root.text-color; font-weight: root.bold ? 700 : 400; font-size: Theme.font-size-small; vertical-alignment: center; overflow: elide; }
 }
 
 component PcsSection inherits Rectangle {
     in property <[MatrixTool]> tools;
     in-out property <[PcRow]> rows;
+    in property <string> legend;
+    in-out property <string> master-path;
+    in property <string> master-note;
+    callback add-tool();
+    callback add-pc();
+    callback add-this-pc();
+    callback remove-pc(int);
+    callback restore-pc(int);
+    callback tool-name-clicked(int);
+    callback cell-changed();
+    callback browse-master();
+    callback reload-master();
+    callback use-master();
+    in-out property <length> scroll-x;
+    property <length> col-w: 72px;
+    property <length> head-h: 104px;
+    property <length> row-h: 37px;
+    property <length> left-w: 40px + 122px + 140px + 90px;
+
     VerticalLayout {
         padding: 16px;
-        spacing: 10px;
+        spacing: 8px;
         HorizontalLayout {
             spacing: 8px;
             Text { text: "PC × ツール"; color: Theme.fg; font-weight: 700; font-size: 15px; vertical-alignment: center; }
-            Text { text: "チェックを付けたツールが、その PC のバーに出ます。ツール名を押すと詳しい設定"; color: Theme.muted; font-size: Theme.font-size-small; vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; overflow: elide; }
-            FlatButton { text: "＋ この端末"; }
-            FlatButton { text: "＋ PCを追加"; }
-            FlatButton { text: "＋ ツールを追加"; base: Theme.save-bg; hover: #2c9c6b; }
+            Rectangle { horizontal-stretch: 1; }
+            FlatButton { text: "＋ この端末"; clicked => { root.add-this-pc(); } }
+            FlatButton { text: "＋ PCを追加"; clicked => { root.add-pc(); } }
+            FlatButton { text: "＋ ツールを追加"; base: Theme.save-bg; hover: #2c9c6b; clicked => { root.add-tool(); } }
         }
+        Wrap { text: "チェックを付けたツールが、その PC のバーに出ます。ツール名を押すと詳しい設定が出ます。"; }
+        // 表: 左の No・ログインID・PC名・備考は横に送っても動かない。ツールの列だけ横に送る
         Rectangle {
             background: #1f2732;
             vertical-stretch: 1;
-            ScrollView {
-                VerticalLayout {
-                    // 見出し
-                    HorizontalLayout {
-                        height: 104px;
-                        padding-left: 10px;
-                        Text { width: 34px; text: "No"; color: Theme.muted; font-size: Theme.font-size-small; vertical-alignment: bottom; }
-                        Text { width: 120px; text: "ログインID"; color: Theme.muted; font-size: Theme.font-size-small; vertical-alignment: bottom; }
-                        Text { width: 140px; text: "PC名"; color: Theme.muted; font-size: Theme.font-size-small; vertical-alignment: bottom; }
-                        Text { width: 90px; text: "備考"; color: Theme.muted; font-size: Theme.font-size-small; vertical-alignment: bottom; }
-                        for t in root.tools: VerticalLayout {
-                            width: 72px;
-                            alignment: end;
-                            spacing: 3px;
+            vbox := Flickable {
+                content-height: root.head-h + root.rows.length * root.row-h + 48px;
+                content-width: self.width;
+                HorizontalLayout {
+                    // 左の固定の列
+                    VerticalLayout {
+                        width: root.left-w;
+                        alignment: start;
+                        HorizontalLayout {
+                            height: root.head-h;
+                            for h[i] in ["No", "ログインID", "PC名", "備考"]: Text {
+                                width: i == 0 ? 40px : i == 1 ? 122px : i == 2 ? 140px : 90px;
+                                text: h; color: Theme.muted; font-size: Theme.font-size-small; vertical-alignment: bottom;
+                            }
+                        }
+                        for r[ri] in root.rows: Rectangle {
+                            height: root.row-h;
+                            background: r.deleted ? #2a1f22 : r.me ? #263140 : transparent;
                             HorizontalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 22px; height: 22px; background: t.color;
-                                    Text { text: t.letter; color: white; font-size: Theme.font-size-small; font-weight: 700; }
+                                Cell { width: 40px; text: r.no == 0 ? "新" : r.no + (r.me ? "★" : ""); text-color: r.deleted ? Theme.muted : Theme.fg; }
+                                if !r.deleted: Rectangle { width: 122px; VerticalLayout { alignment: center; padding-right: 6px; Field { text <=> r.login; field-width: 110px; edited => { root.cell-changed(); } } } }
+                                if !r.deleted: Rectangle { width: 140px; VerticalLayout { alignment: center; padding-right: 6px; Field { text <=> r.pc; field-width: 128px; edited => { root.cell-changed(); } } } }
+                                if !r.deleted: Rectangle { width: 90px; VerticalLayout { alignment: center; padding-right: 6px; Field { text <=> r.note; field-width: 80px; edited => { root.cell-changed(); } } } }
+                                if r.deleted: Cell { width: 352px; text: (r.login == "" ? "" : r.login + " / ") + r.pc + " — 保存すると消します"; text-color: Theme.state-error; }
+                            }
+                        }
+                    }
+                    // ツールの列 (横に送る)
+                    Rectangle { width: 1px; background: #3a4757; }
+                    hbox := Flickable {
+                        horizontal-stretch: 1;
+                        content-x <=> root.scroll-x;
+                        content-width: max(self.width, root.tools.length * root.col-w + 52px + 110px);
+                        content-height: self.height;
+                        VerticalLayout {
+                            alignment: start;
+                            HorizontalLayout {
+                                height: root.head-h;
+                                alignment: start;
+                                for t[ti] in root.tools: VerticalLayout {
+                                    width: root.col-w;
+                                    alignment: end;
+                                    spacing: 3px;
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 22px; height: 22px; background: t.color;
+                                            Text { text: t.letter; color: white; font-size: Theme.font-size-small; font-weight: 700; }
+                                        }
+                                    }
+                                    Text { text: t.name; color: Theme.fg; font-size: Theme.font-size-small; horizontal-alignment: center; overflow: elide; }
+                                    Text { text: t.present ? "✓ ある" : "なし"; color: t.present ? Theme.ok : Theme.hint; font-size: 11px; horizontal-alignment: center; }
+                                    TouchArea { height: 0px; }
+                                }
+                                Text { width: 52px; text: "有効"; color: Theme.muted; font-size: Theme.font-size-small; vertical-alignment: bottom; horizontal-alignment: center; }
+                            }
+                            for r[ri] in root.rows: Rectangle {
+                                height: root.row-h;
+                                background: r.deleted ? #2a1f22 : r.me ? #263140 : transparent;
+                                HorizontalLayout {
+                                    alignment: start;
+                                    for c[ci] in r.checks: HorizontalLayout {
+                                        width: root.col-w;
+                                        alignment: center;
+                                        VerticalLayout { alignment: center; BigCheck { checked: c; dim: !root.tools[ci].present || r.deleted; toggled => { r.checks[ci] = self.checked; root.cell-changed(); } } }
+                                    }
+                                    HorizontalLayout {
+                                        width: 52px;
+                                        alignment: center;
+                                        VerticalLayout { alignment: center; BigCheck { checked: r.enabled; dim: r.deleted; toggled => { r.enabled = self.checked; root.cell-changed(); } } }
+                                    }
+                                    if !r.deleted: FlatButton { text: "×"; base: transparent; text-color: Theme.muted; width: 40px; clicked => { root.remove-pc(ri); } }
+                                    if r.deleted: FlatButton { text: "元に戻す"; font-size: Theme.font-size-small; clicked => { root.restore-pc(ri); } }
                                 }
                             }
-                            Text { text: t.name; color: Theme.fg; font-size: Theme.font-size-small; horizontal-alignment: center; overflow: elide; }
-                            Text { text: t.present ? "✓ ある" : "なし"; color: t.present ? Theme.ok : Theme.hint; font-size: 11px; horizontal-alignment: center; }
-                        }
-                        Text { width: 52px; text: "有効"; color: Theme.muted; font-size: Theme.font-size-small; vertical-alignment: bottom; horizontal-alignment: center; }
-                    }
-                    for r[ri] in root.rows: Rectangle {
-                        height: 37px;
-                        background: r.me ? #263140 : transparent;
-                        HorizontalLayout {
-                            padding-left: 10px;
-                            Text { width: 34px; text: r.no + (r.me ? "★" : ""); color: Theme.fg; font-size: Theme.font-size-small; vertical-alignment: center; }
-                            Text { width: 120px; text: r.login; color: Theme.fg; font-weight: 700; font-size: Theme.font-size-small; vertical-alignment: center; }
-                            Text { width: 140px; text: r.pc; color: Theme.fg; font-weight: 700; font-size: Theme.font-size-small; vertical-alignment: center; }
-                            Text { width: 90px; text: r.note; color: Theme.muted; font-size: Theme.font-size-small; vertical-alignment: center; }
-                            for c[ci] in r.checks: HorizontalLayout {
-                                width: 72px;
-                                alignment: center;
-                                VerticalLayout { alignment: center; BigCheck { checked: c; dim: !root.tools[ci].present; } }
-                            }
-                            HorizontalLayout {
-                                width: 52px;
-                                alignment: center;
-                                VerticalLayout { alignment: center; BigCheck { checked: r.enabled; } }
-                            }
-                            Text { width: 24px; text: "×"; color: Theme.muted; vertical-alignment: center; horizontal-alignment: center; }
                         }
                     }
-                    HorizontalLayout {
-                        padding: 14px;
-                        Text { text: "＋ PCを追加 (ツールは後で選べます)"; color: Theme.muted; font-size: Theme.font-size-small; }
-                    }
+                }
+                // ツール名を押すと詳しい設定 (列の見出しの上に重ねる)
+                for t[ti] in root.tools: TouchArea {
+                    x: root.left-w + ti * root.col-w - hbox.content-x;
+                    y: 0px;
+                    width: root.col-w;
+                    height: root.head-h;
+                    mouse-cursor: pointer;
+                    visible: self.x + self.width > root.left-w;
+                    clicked => { root.tool-name-clicked(ti); }
+                }
+                HorizontalLayout {
+                    y: root.head-h + root.rows.length * root.row-h + 8px;
+                    x: 10px;
+                    height: 32px;
+                    FlatButton { text: "＋ PCを追加（ツールは後で選べます）"; base: transparent; text-color: Theme.muted; font-size: Theme.font-size-small; clicked => { root.add-pc(); } }
                 }
             }
         }
-        Text { text: "★ この端末 (user-01 / PC-001) の行はいちばん上・列の下の「なし」= この端末に起動ファイルが無いツール (この端末では出ません)"; color: Theme.muted; font-size: Theme.font-size-small; wrap: word-wrap; min-width: 0px; }
+        Wrap { text: root.legend; }
+        HorizontalLayout {
+            spacing: 8px;
+            Label { text: "ツール管理マスタ"; font-size: Theme.font-size-small; color: Theme.muted; }
+            Field { text <=> root.master-path; field-width: 0px; min-width: 200px; horizontal-stretch: 1; }
+            FlatButton { text: "参照"; clicked => { root.browse-master(); } }
+            FlatButton { text: "読み直す"; clicked => { root.reload-master(); } }
+            FlatButton { text: "この場所を使う"; clicked => { root.use-master(); } }
+        }
+        Wrap { text: root.master-note; }
     }
 }
 
+// ---------------------------------------------------------------- この端末
+component LocalSection inherits Rectangle {
+    in-out property <string> pc-mode;
+    in-out property <int> idle-position;
+    in-out property <int> active-position;
+    in-out property <int> select-over;
+    in property <[string]> positions;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        alignment: start;
+        SectionTitle { title: "この端末"; text: "この PC だけの設定です (ほかの PC には配りません)。"; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Label { text: "このPCのモード"; font-weight: 700; }
+            Field { text <=> root.pc-mode; field-width: 150px; }
+            Wrap { text: "(例: 中板 / 小板。空でも動きます)"; vertical-alignment: center; }
+        }
+        Text { text: "バーの位置"; color: Theme.fg; font-weight: 700; font-size: Theme.font-size; }
+        HorizontalLayout { spacing: 10px; alignment: start; Label { text: "起動したとき (ツールを使っていないとき)"; width: 260px; } ComboBox { model: root.positions; current-index <=> root.idle-position; width: 140px; } }
+        HorizontalLayout { spacing: 10px; alignment: start; Label { text: "ツールを使っているとき"; width: 260px; } ComboBox { model: root.positions; current-index <=> root.active-position; width: 140px; } }
+        Wrap { text: "(手で動かした位置は、次にツールを起動・停止すると、ここで選んだ位置に戻ります)"; }
+        Text { text: "ツールが多いときのバー"; color: Theme.fg; font-weight: 700; font-size: Theme.font-size; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Label { text: "ツールが"; }
+            SpinBox { value <=> root.select-over; minimum: 0; maximum: 50; width: 90px; }
+            Wrap { text: "個を超えたら、ボタンを並べずに「選ぶ ▼」と［開く］にする"; color: Theme.fg; font-size: Theme.font-size; vertical-alignment: center; }
+        }
+        Wrap { text: "(0 にすると、いつもボタンを並べます。選んだだけでは起動せず、［開く］で起動します)"; }
+    }
+}
+
+// ---------------------------------------------------------------- 記録・配布
+component RecordsSection inherits Rectangle {
+    in-out property <string> log-dir;
+    in property <string> log-dest;
+    in property <string> dist-state;
+    in property <string> dist-folder;
+    callback browse-log();
+    callback open-log();
+    callback open-dist();
+    callback make-dist();
+    callback replace-from-dist();
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        alignment: start;
+        SectionTitle { title: "記録・配布"; text: "ログの出力先と、配布先フォルダ (ほかの PC に同じ設定を配る) です。"; }
+        HorizontalLayout {
+            spacing: 8px;
+            Label { text: "ログの出力先"; font-weight: 700; }
+            Field { text <=> root.log-dir; field-width: 0px; min-width: 260px; horizontal-stretch: 1; }
+            FlatButton { text: "参照"; clicked => { root.browse-log(); } }
+            FlatButton { text: "開く"; clicked => { root.open-log(); } }
+        }
+        Wrap { text: "空のときは配布先フォルダの指定、それも無ければこの PC の中 (%LOCALAPPDATA%) に書きます。共有フォルダーを指定すると、全 PC の出来事を1か所で読めます。"; }
+        Wrap { text: "いまの書き先: " + root.log-dest; color: Theme.fg; }
+        Rectangle { height: 8px; }
+        HorizontalLayout {
+            spacing: 10px;
+            Label { text: "配布先フォルダ"; font-weight: 700; }
+            Wrap { text: root.dist-state; vertical-alignment: center; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Wrap { text: "場所: " + root.dist-folder; color: Theme.fg; vertical-alignment: center; }
+            FlatButton { text: "開く"; clicked => { root.open-dist(); } }
+        }
+        Wrap { text: "ランチャーの起動ファイル (Start.vbs) と同じ場所にある distribution フォルダーです。ここに置いた設定を、はじめて起動した PC が読みます。"; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            FlatButton { text: "配布先フォルダを作る"; clicked => { root.make-dist(); } }
+            FlatButton { text: "配布先フォルダの内容で置き換える"; clicked => { root.replace-from-dist(); } }
+        }
+        Wrap { text: "起動ファイルはランチャーのフォルダーからの相対パスで書きます (配った PC でも同じ場所を指します)。ツール管理マスタの場所も配布先フォルダに書きます。"; }
+    }
+}
+
+// ---------------------------------------------------------------- 管理者パスワード
+component PasswordSection inherits Rectangle {
+    in property <string> state-text;
+    in property <bool> is-default;
+    callback change();
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        alignment: start;
+        SectionTitle { title: "管理者パスワード"; text: "［設定］を開くときに聞くパスワードです。配布先フォルダに書くので、配った PC でも同じになります。"; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Label { text: "いま"; font-weight: 700; }
+            Label { text: root.state-text; color: root.is-default ? Theme.hint : Theme.muted; }
+            FlatButton { text: "管理者パスワードを変える"; base: root.is-default ? Theme.attention-bg : Theme.button-bg; clicked => { root.change(); } }
+        }
+        if root.is-default: Wrap { text: "既定のパスワードは、このランチャーの説明書とプログラムに書いてあり、誰でも読めます。変えてください。"; color: Theme.hint; }
+    }
+}
+
+// ---------------------------------------------------------------- 全体
 export component SettingsView inherits Rectangle {
     in-out property <string> section: "tools";
+    in property <string> footer;
+    // ツール
+    in property <string> tools-intro;
     in property <[ToolItem]> tools;
+    in-out property <int> selected;
+    in-out property <ToolDetail> detail;
+    in property <bool> has-master;
+    in property <bool> master-changed;
+    in property <bool> launcher-marked;
+    in property <string> launcher-mark-text;
+    in property <[Mark]> marks;
+    // PCごとの表示
     in property <[MatrixTool]> matrix-tools;
     in-out property <[PcRow]> rows;
-    in property <string> footer: "";
-    in-out property <string> name;
-    in-out property <string> start-command;
-    in-out property <string> port;
-    in-out property <string> start-args;
+    in property <string> legend;
+    in-out property <string> master-path;
+    in property <string> master-note;
+    in-out property <length> matrix-scroll;
+    // この端末
+    in-out property <string> pc-mode;
+    in-out property <int> idle-position;
+    in-out property <int> active-position;
+    in-out property <int> select-over;
+    in property <[string]> positions;
+    // 記録・配布
+    in-out property <string> log-dir;
+    in property <string> log-dest;
+    in property <string> dist-state;
+    in property <string> dist-folder;
+    // パスワード
+    in property <string> password-state;
+    in property <bool> password-default;
+
     callback save-clicked();
     callback cancel-clicked();
+    callback select(int);
+    callback add-tool();
+    callback move-tool(int);
+    callback browse();
+    callback recommend();
+    callback detail-changed();
+    callback contract-changed();
+    callback begin-tool-update();
+    callback show-tool-update();
+    callback begin-launcher-update();
+    callback show-launcher-update();
+    callback end-mark(string);
+    callback add-pc();
+    callback add-this-pc();
+    callback remove-pc(int);
+    callback restore-pc(int);
+    callback tool-name-clicked(int);
+    callback cell-changed();
+    callback browse-master();
+    callback reload-master();
+    callback use-master();
+    callback browse-log();
+    callback open-log();
+    callback open-dist();
+    callback make-dist();
+    callback replace-from-dist();
+    callback change-password();
     background: #1f2833;
 
     VerticalLayout {
         HorizontalLayout {
             vertical-stretch: 1;
-            // 左の見出し
             Rectangle {
                 width: 160px;
                 background: Theme.bg;
                 VerticalLayout {
                     alignment: start;
-                    Rectangle {
-                        height: 56px;
-                        Text { x: 16px; text: "設定"; color: Theme.fg; font-weight: 700; font-size: 15px; vertical-alignment: center; }
-                    }
+                    Rectangle { height: 56px; Text { x: 16px; text: "設定"; color: Theme.fg; font-weight: 700; font-size: 15px; vertical-alignment: center; } }
                     NavItem { text: "ツール"; selected: root.section == "tools"; clicked => { root.section = "tools"; } }
                     NavItem { text: "PCごとの表示"; selected: root.section == "pcs"; clicked => { root.section = "pcs"; } }
                     NavItem { text: "この端末"; selected: root.section == "local"; clicked => { root.section = "local"; } }
@@ -262,31 +640,83 @@ export component SettingsView inherits Rectangle {
             }
             if root.section == "tools": ToolsSection {
                 horizontal-stretch: 1;
+                intro: root.tools-intro;
                 tools: root.tools;
-                name <=> root.name;
-                start-command <=> root.start-command;
-                port <=> root.port;
-                start-args <=> root.start-args;
+                selected <=> root.selected;
+                detail <=> root.detail;
+                has-master: root.has-master;
+                master-changed: root.master-changed;
+                launcher-marked: root.launcher-marked;
+                launcher-mark-text: root.launcher-mark-text;
+                marks: root.marks;
+                select(i) => { root.select(i); }
+                add-tool => { root.add-tool(); }
+                move-tool(d) => { root.move-tool(d); }
+                browse => { root.browse(); }
+                recommend => { root.recommend(); }
+                detail-changed => { root.detail-changed(); }
+                contract-changed => { root.contract-changed(); }
+                begin-tool-update => { root.begin-tool-update(); }
+                show-tool-update => { root.show-tool-update(); }
+                begin-launcher-update => { root.begin-launcher-update(); }
+                show-launcher-update => { root.show-launcher-update(); }
+                end-mark(a) => { root.end-mark(a); }
             }
             if root.section == "pcs": PcsSection {
                 horizontal-stretch: 1;
                 tools: root.matrix-tools;
                 rows <=> root.rows;
+                legend: root.legend;
+                master-path <=> root.master-path;
+                master-note: root.master-note;
+                scroll-x <=> root.matrix-scroll;
+                add-tool => { root.add-tool(); }
+                add-pc => { root.add-pc(); }
+                add-this-pc => { root.add-this-pc(); }
+                remove-pc(i) => { root.remove-pc(i); }
+                restore-pc(i) => { root.restore-pc(i); }
+                tool-name-clicked(i) => { root.tool-name-clicked(i); }
+                cell-changed => { root.cell-changed(); }
+                browse-master => { root.browse-master(); }
+                reload-master => { root.reload-master(); }
+                use-master => { root.use-master(); }
             }
-            if root.section != "tools" && root.section != "pcs": Rectangle {
+            if root.section == "local": LocalSection {
                 horizontal-stretch: 1;
-                Text { text: "(この見出しは作り込みの段で作ります)"; color: Theme.muted; }
+                pc-mode <=> root.pc-mode;
+                idle-position <=> root.idle-position;
+                active-position <=> root.active-position;
+                select-over <=> root.select-over;
+                positions: root.positions;
+            }
+            if root.section == "records": RecordsSection {
+                horizontal-stretch: 1;
+                log-dir <=> root.log-dir;
+                log-dest: root.log-dest;
+                dist-state: root.dist-state;
+                dist-folder: root.dist-folder;
+                browse-log => { root.browse-log(); }
+                open-log => { root.open-log(); }
+                open-dist => { root.open-dist(); }
+                make-dist => { root.make-dist(); }
+                replace-from-dist => { root.replace-from-dist(); }
+            }
+            if root.section == "password": PasswordSection {
+                horizontal-stretch: 1;
+                state-text: root.password-state;
+                is-default: root.password-default;
+                change => { root.change-password(); }
             }
         }
-        // 下: いつも見えている［保存］［キャンセル］
         Rectangle {
-            height: 52px;
             background: Theme.util-bg;
             HorizontalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
+                padding-top: 8px;
+                padding-bottom: 8px;
                 spacing: 8px;
-                Text { text: root.footer; color: Theme.muted; font-size: Theme.font-size-small; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                Wrap { text: root.footer; vertical-alignment: center; }
                 VerticalLayout { alignment: center; FlatButton { text: "保存"; base: Theme.save-bg; hover: #2c9c6b; bold: true; pad-x: 26px; pad-y: 6px; clicked => { root.save-clicked(); } } }
                 VerticalLayout { alignment: center; FlatButton { text: "キャンセル"; text-color: Theme.muted; pad-x: 16px; pad-y: 6px; clicked => { root.cancel-clicked(); } } }
             }
@@ -299,19 +729,67 @@ export component SettingsWindow inherits Window {
     title: root.window-title;
     default-font-family: Theme.font;
     background: #1f2833;
+    min-width: 900px;
+    min-height: 520px;
     preferred-width: 1340px;
     preferred-height: 650px;
     in-out property <string> section <=> view.section;
+    in property <string> footer <=> view.footer;
+    in property <string> tools-intro <=> view.tools-intro;
     in property <[ToolItem]> tools <=> view.tools;
+    in-out property <int> selected <=> view.selected;
+    in-out property <ToolDetail> detail <=> view.detail;
+    in property <bool> has-master <=> view.has-master;
+    in property <bool> master-changed <=> view.master-changed;
+    in property <bool> launcher-marked <=> view.launcher-marked;
+    in property <string> launcher-mark-text <=> view.launcher-mark-text;
+    in property <[Mark]> marks <=> view.marks;
     in property <[MatrixTool]> matrix-tools <=> view.matrix-tools;
     in-out property <[PcRow]> rows <=> view.rows;
-    in property <string> footer <=> view.footer;
-    in-out property <string> name <=> view.name;
-    in-out property <string> start-command <=> view.start-command;
-    in-out property <string> port <=> view.port;
-    in-out property <string> start-args <=> view.start-args;
+    in property <string> legend <=> view.legend;
+    in-out property <string> master-path <=> view.master-path;
+    in property <string> master-note <=> view.master-note;
+    in-out property <length> matrix-scroll <=> view.matrix-scroll;
+    in-out property <string> pc-mode <=> view.pc-mode;
+    in-out property <int> idle-position <=> view.idle-position;
+    in-out property <int> active-position <=> view.active-position;
+    in-out property <int> select-over <=> view.select-over;
+    in property <[string]> positions <=> view.positions;
+    in-out property <string> log-dir <=> view.log-dir;
+    in property <string> log-dest <=> view.log-dest;
+    in property <string> dist-state <=> view.dist-state;
+    in property <string> dist-folder <=> view.dist-folder;
+    in property <string> password-state <=> view.password-state;
+    in property <bool> password-default <=> view.password-default;
     callback save-clicked <=> view.save-clicked;
     callback cancel-clicked <=> view.cancel-clicked;
+    callback select <=> view.select;
+    callback add-tool <=> view.add-tool;
+    callback move-tool <=> view.move-tool;
+    callback browse <=> view.browse;
+    callback recommend <=> view.recommend;
+    callback detail-changed <=> view.detail-changed;
+    callback contract-changed <=> view.contract-changed;
+    callback begin-tool-update <=> view.begin-tool-update;
+    callback show-tool-update <=> view.show-tool-update;
+    callback begin-launcher-update <=> view.begin-launcher-update;
+    callback show-launcher-update <=> view.show-launcher-update;
+    callback end-mark <=> view.end-mark;
+    callback add-pc <=> view.add-pc;
+    callback add-this-pc <=> view.add-this-pc;
+    callback remove-pc <=> view.remove-pc;
+    callback restore-pc <=> view.restore-pc;
+    callback tool-name-clicked <=> view.tool-name-clicked;
+    callback cell-changed <=> view.cell-changed;
+    callback browse-master <=> view.browse-master;
+    callback reload-master <=> view.reload-master;
+    callback use-master <=> view.use-master;
+    callback browse-log <=> view.browse-log;
+    callback open-log <=> view.open-log;
+    callback open-dist <=> view.open-dist;
+    callback make-dist <=> view.make-dist;
+    callback replace-from-dist <=> view.replace-from-dist;
+    callback change-password <=> view.change-password;
     VerticalLayout {
         view := SettingsView { }
     }

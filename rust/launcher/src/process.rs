@@ -128,6 +128,20 @@ pub fn spawn_entry(path: &str, args: &[String], cwd: Option<&Path>, out: &Path, 
     cmd.spawn()
 }
 
+/// その起動時刻を UNIX 時刻 (秒) にする (Python 版のロックの started_at と比べるため)
+pub fn started_epoch(id: &Identity) -> Option<f64> {
+    #[cfg(windows)]
+    {
+        Some(id.started as f64 / 1e7 - 11_644_473_600.0)
+    }
+    #[cfg(unix)]
+    {
+        let stat = std::fs::read_to_string("/proc/stat").ok()?;
+        let btime: f64 = stat.lines().find_map(|l| l.strip_prefix("btime "))?.trim().parse().ok()?;
+        Some(btime + id.started as f64 / 100.0)
+    }
+}
+
 /// 番号・起動時刻・実行ファイル。**この3つが合って初めて「同じプロセス」**
 #[derive(Debug, Clone, PartialEq)]
 pub struct Identity {
