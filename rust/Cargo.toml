@@ -1,0 +1,10 @@
+# 業務ツール統合ランチャー Rust 版 (段階C)。Python 版 (リポジトリ直下) は切り替えが終わるまで残す
+[workspace]
+resolver = "2"
+members = ["launcher"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

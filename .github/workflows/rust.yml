@@ -1,0 +1,61 @@
+# Rust 版ランチャー (rust/) のビルドと試験を Windows で回す (段階C)。
+# 往復の試験で、いまの Python 版のコードも動かすので Python を入れる。
+# run: の中は英数字だけにする (Windows PowerShell 5.1 が BOM の無い日本語を読めない)。
+name: rust
+
+on:
+  push:
+    paths:
+      - "rust/**"
+      - "launcher/**"
+      - "contract/**"
+      - "tests/_fake_tool*.py"
+      - ".github/workflows/rust.yml"
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: powershell
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Rust toolchain
+        run: |
+          rustup default stable
+          rustc --version
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-windows-${{ hashFiles('rust/Cargo.lock') }}
+
+      - name: Build
+        run: |
+          cargo build --locked --all-targets
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+
+      - name: Test
+        env:
+          BTL_PYTHON: python
+          PYTHONIOENCODING: utf-8
+        run: |
+          cargo test --locked -- --test-threads=4
+          if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+
+      - name: Real settings are untouched
+        run: |
+          $real = Join-Path $env:LOCALAPPDATA 'BusinessToolsLauncher'
+          if (Test-Path $real) { Get-ChildItem -Recurse $real | Format-Table FullName; throw "tests wrote into the real local folder" }
+          Write-Host "no writes to $real"
