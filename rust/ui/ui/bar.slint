@@ -134,5 +134,7 @@ export component BarWindow inherits Window {
     callback settings-clicked <=> view.settings-clicked;
     callback version-clicked <=> view.version-clicked;
     callback quit-clicked <=> view.quit-clicked;
-    view := BarView { }
+    VerticalLayout {
+        view := BarView { }
+    }
 }

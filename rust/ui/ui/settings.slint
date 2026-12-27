@@ -312,5 +312,7 @@ export component SettingsWindow inherits Window {
     in-out property <string> start-args <=> view.start-args;
     callback save-clicked <=> view.save-clicked;
     callback cancel-clicked <=> view.cancel-clicked;
-    view := SettingsView { }
+    VerticalLayout {
+        view := SettingsView { }
+    }
 }
