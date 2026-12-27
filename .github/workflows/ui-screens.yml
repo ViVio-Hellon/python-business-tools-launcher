@@ -107,4 +107,6 @@ jobs:
           path: |
             rust/target/release/launcher.exe
             rust/target/release/launcher-waiter.exe
+            rust/deploy/trial/試しに起動.bat
+            docs/段階C5_実機の手順.md
             screens

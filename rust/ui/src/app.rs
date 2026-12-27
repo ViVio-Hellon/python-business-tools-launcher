@@ -232,6 +232,16 @@ pub fn run(opts: Options) -> Result<(), String> {
             return Err(format!("ランチャーのファイルが壊れています。\n{why}\nもう一度 Start.vbs から起動してください。"));
         }
     }
+    // 試しのときは、本物のロックも持つ (試している間に、いまのランチャーが起動しないように。
+    // ロックのファイルだけで、設定DB・マスタには書かない)
+    let real_lock = if opts.trial {
+        let real_local = opts.local.clone().unwrap_or_else(launcher::placement::default_local_root);
+        let path = real_local.join("runtime").join("launcher.lock");
+        match guard::acquire(&path, &p.home) {
+            guard::Verdict::Acquired => Some(path),
+            guard::Verdict::Running(info) => return Err(format!("いまのランチャーが動いています (pid {})。\nいまのランチャーを［終了］してから、もう一度試してください。", info.pid)),
+        }
+    } else { None };
     match guard::acquire(&p.lock_file(), &p.home) {
         guard::Verdict::Acquired => {}
         guard::Verdict::Running(info) => {
@@ -240,6 +250,7 @@ pub fn run(opts: Options) -> Result<(), String> {
     }
     let result = run_inner(p.clone(), opts);
     guard::release(&p.lock_file());
+    if let Some(l) = real_lock { guard::release(&l); }
     result
 }
 
@@ -295,6 +306,8 @@ fn run_inner(p: Placement, opts: Options) -> Result<(), String> {
     adopt_running(&app);
     native::hide_from_taskbar(bar.window());
     place_bar(&app, true);
+    // 大きさが決まってから、もう一度置く (右端の版と終了が画面の外に出ないように)
+    Timer::single_shot(Duration::from_millis(300), { let app = app.clone(); move || place_bar(&app, true) });
     let _timers = start_timers(&app);
     bar.window().on_close_requested({
         let app = app.clone();
@@ -404,13 +417,11 @@ pub fn place_bar(app: &Shared, force: bool) {
     };
     let pos = bar.window().position();
     if !force {
-        if let Some(last) = a.last_place {
-            if (pos.x, pos.y) != last {
-                a.manual_place = Some((pos.x, pos.y));
-            }
-        }
-        if a.manual_place.is_some() {
-            return;
+        // 置いた直後の位置 (Windows が枠の分ずらして返す) を覚える。それと違えば、利用者が手で動かした
+        match a.last_place {
+            None => { a.last_place = Some((pos.x, pos.y)); return; }
+            Some(last) if (pos.x, pos.y) != last => { a.manual_place = Some((pos.x, pos.y)); a.last_place = Some((pos.x, pos.y)); return; }
+            _ => return,
         }
     }
     a.manual_place = None;
@@ -424,7 +435,7 @@ pub fn place_bar(app: &Shared, force: bool) {
     y = y.clamp(area.1, (area.1 + area.3 - outer).max(area.1));
     a.trace.log("INFO", "bar", &format!("バーを置きました: {anchor} ({x}, {y}) 大きさ {}x{} 作業領域 {:?} 拡大率 {scale}", size.width, size.height, area));
     bar.window().set_position(slint::PhysicalPosition::new(x, y));
-    a.last_place = Some((x, y));
+    a.last_place = None;
 }
 
 // ------------------------------------------------------------------ ツールの起動・停止

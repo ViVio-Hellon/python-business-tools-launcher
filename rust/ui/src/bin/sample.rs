@@ -18,9 +18,15 @@ fn main() -> Result<(), slint::PlatformError> {
         sample::configure_bar(&w, &mode, fit);
         w.set_status_width(launcher_ui::screen::status_width(ww as f32 / scale));
         w.show()?;
-        let size = w.window().size();
-        let x = (wx + (ww - size.width as i32) / 2).max(wx);
-        w.window().set_position(slint::PhysicalPosition::new(x, wy + wh / 2 - 40));
+        // 大きさが決まってから置く (右端が画面の外に出ないように)
+        let weak = w.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(300), move || {
+            if let Some(w) = weak.upgrade() {
+                let size = w.window().size();
+                let x = (wx + (ww - size.width as i32) / 2).clamp(wx, (wx + ww - size.width as i32).max(wx));
+                w.window().set_position(slint::PhysicalPosition::new(x, wy + wh / 2 - 40));
+            }
+        });
         w.on_quit_clicked(|| { let _ = slint::quit_event_loop(); });
         return w.run();
     }
