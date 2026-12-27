@@ -137,12 +137,22 @@ def py_stop(m, app_id: str, force: bool = False) -> dict:
 
 
 def rs(cli: str, env: Env, *args: str) -> dict:
-    out = subprocess.run([cli, "--home", str(env.home), "--local", str(env.local), *args],
-                         capture_output=True, text=True, encoding="utf-8", timeout=180)
+    # 出力はパイプではなくファイルで受ける (起こしたツールにパイプが渡っても、待ち続けないように)
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            proc = subprocess.run([cli, "--home", str(env.home), "--local", str(env.local), *args],
+                                  stdin=subprocess.DEVNULL, stdout=out, stderr=err, timeout=180)
+            code = proc.returncode
+        except subprocess.TimeoutExpired:
+            return {"error": "launcher-cli が 180 秒で終わらない", "code": None}
+        out.seek(0)
+        err.seek(0)
+        text = out.read().decode("utf-8", errors="replace")
+        problem = err.read().decode("utf-8", errors="replace")
     try:
-        return json.loads(out.stdout.strip().splitlines()[-1])
+        return json.loads(text.strip().splitlines()[-1])
     except (IndexError, ValueError):
-        return {"error": out.stderr.strip() or out.stdout.strip(), "code": out.returncode}
+        return {"error": problem.strip() or text.strip(), "code": code}
 
 
 def main(cli: str) -> int:

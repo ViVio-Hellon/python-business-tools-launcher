@@ -15,6 +15,8 @@ use launcher::{distribution, legacy, settings::Settings};
 use serde_json::json;
 
 fn main() {
+    // 自分の標準入出力を、起こすツールに受け継がせない (Windows)
+    launcher::process::stop_inheriting_std_handles();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut take = |flag: &str| -> Option<String> {
         let i = args.iter().position(|a| a == flag)?;
