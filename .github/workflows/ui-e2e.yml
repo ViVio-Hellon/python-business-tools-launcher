@@ -52,6 +52,7 @@ jobs:
           USERNAME: user-01
           COMPUTERNAME: PC-001
         run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
           $src = "$env:RUNNER_TEMP\e2esrc"
           $info = python rust\compat\make_trial_source.py $src --scenario | ConvertFrom-Json
           $before = @((Get-FileHash $info.db).Hash, (Get-FileHash $info.master).Hash)
