@@ -72,7 +72,7 @@ fn run(p: &Placement, command: &str, rest: &[String]) -> launcher::Result<()> {
             let t = tool(&s, rest.first())?;
             let timeout = value("--timeout").and_then(|v| v.parse().ok()).map(Duration::from_secs).unwrap_or(legacy::START_TIMEOUT);
             let o = launcher::tools::start(p, &trace_for(p, &s), &t, timeout)?;
-            println!("{}", json!({"ok": o.ok, "adopted": o.adopted, "pid": o.pid, "url": o.url, "message": o.message,
+            println!("{}", json!({"ok": o.ok, "adopted": o.adopted, "pid": o.pid, "url": o.url, "message": o.message, "still_running": o.still_running,
                                   "contract": t.contract.as_str()}));
             if !o.ok { std::process::exit(2); }
         }

@@ -3,6 +3,10 @@
 //! * EXE を**直接**起動する (`--launcher-protocol 1`、ブラウザー版は `--browser` も)。bat や vbs を挟まない (§2)
 //! * 標準出力は JSON Lines の通知だけ。`progress` を読み飛ばし、`ready` か `error` を待つ。
 //!   **ready のあとも標準出力と標準エラーを読み続ける** (溜まるとツールが固まる。§3)
+//! * デスクトップ版も ready を出す (url は付けない。§3)。ready が届けばすぐ起動済み。届かないときは、
+//!   **そのツールの窓が出たこと**を確かめてから起動済みとする。窓は、起動したプロセスとその子孫のものだけを見る。
+//!   起動待ちの時間内に ready も窓も無ければ起動失敗 (`NoWindow`)。動いているプロセスは落とさず、
+//!   止めるかは利用者に聞く
 //! * ブラウザー版の URL は、開く前に確かめる: http・ホストは 127.0.0.1 だけ・`GET /api/health` の
 //!   app_id と pid が通知と一致・ready が true。プロキシは通さない (§4)
 //! * `--status`: 1 行の JSON。0 = 使える (ready・busy)、2 = 準備中、1 = 動いていない (§5)
@@ -25,8 +29,16 @@ use crate::process::{self, Identity};
 pub const PROTOCOL: i64 = 1;
 pub const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 pub const STOP_TIMEOUT: Duration = Duration::from_secs(60);
-/// デスクトップ版で ready が来ないとき、プロセスが生きていれば起動したとみなすまでの時間 (§3「ready は任意」)
-pub const DESKTOP_GRACE: Duration = Duration::from_secs(5);
+/// 窓を探す間隔 (ready を待つ合間に見る)
+pub const WINDOW_POLL: Duration = Duration::from_millis(500);
+
+/// 「そのツールの窓が出たか」を見る関数。引数は起動したプロセスの番号。
+/// 本番は `process::has_window_in_tree` (その番号と子孫の見えている窓)。試験では差し替える
+pub type WindowProbe = std::sync::Arc<dyn Fn(u32) -> bool + Send + Sync>;
+
+pub fn real_window_probe() -> WindowProbe {
+    std::sync::Arc::new(process::has_window_in_tree)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -47,13 +59,22 @@ impl Mode {
 }
 
 /// どう起動するか。本番では `program` がツールの EXE、`prefix` は空 (試験では python と偽ツールの道)
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Spec {
     pub app_id: String,
     pub program: PathBuf,
     pub prefix: Vec<String>,
     pub mode: Mode,
     pub envs: Vec<(String, String)>,
+    /// デスクトップ版で ready が届かないときに、窓が出たかを見る
+    pub window_probe: WindowProbe,
+}
+
+impl std::fmt::Debug for Spec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Spec").field("app_id", &self.app_id).field("program", &self.program)
+            .field("prefix", &self.prefix).field("mode", &self.mode).finish()
+    }
 }
 
 impl Spec {
@@ -65,7 +86,8 @@ impl Spec {
             Mode::Browser if !tool.browser_path.trim().is_empty() => tool.browser_path.trim(),
             _ => tool.start_command.trim(),
         };
-        Self { app_id: tool.app_id.clone(), program: PathBuf::from(path.trim_matches('"')), prefix: vec![], mode, envs: vec![] }
+        Self { app_id: tool.app_id.clone(), program: PathBuf::from(path.trim_matches('"')), prefix: vec![], mode, envs: vec![],
+               window_probe: real_window_probe() }
     }
 
     /// 管理下で起動するときの引数 (§2)
@@ -185,8 +207,11 @@ pub enum LaunchResult {
     Error { code: String, message: String },
     /// ready の前に終わった (終了コード)
     Exited(Option<i32>),
-    /// 時間切れ。起動したプロセスは止めた
+    /// 時間切れ (ブラウザー版)。起動したプロセスは止めた
     Timeout,
+    /// デスクトップ版で、起動待ちの時間内に ready も窓も無かった。プロセスは**動いたまま** (`pid`)。
+    /// 止めるかは利用者に聞く (`stop_launched`)
+    NoWindow { pid: u32 },
     /// 契約の形に合わない (理由)
     Invalid(String),
 }
@@ -246,13 +271,29 @@ fn drain(mut r: impl Read, log: Option<PathBuf>) {
 
 fn wait_ready(spec: &Spec, l: &mut Launched, timeout: Duration) -> LaunchResult {
     let began = Instant::now();
+    let root = l.child.id();
+    let mut stdout_closed = false;
+    let mut next_window_look = Instant::now();
     loop {
         let left = timeout.saturating_sub(began.elapsed());
         if left.is_zero() {
-            return LaunchResult::Timeout;
+            return match spec.mode {
+                Mode::Browser => LaunchResult::Timeout,
+                // デスクトップ版: 動いていれば落とさない (利用者に聞く)。終わっていれば終了として返す
+                Mode::Desktop => match l.child.try_wait() {
+                    Ok(Some(st)) => LaunchResult::Exited(st.code()),
+                    _ => LaunchResult::NoWindow { pid: root },
+                },
+            };
         }
         let step = left.min(Duration::from_millis(200));
-        match l.rx.recv_timeout(step) {
+        let received = if stdout_closed {
+            std::thread::sleep(step);
+            Err(RecvTimeoutError::Timeout)
+        } else {
+            l.rx.recv_timeout(step)
+        };
+        match received {
             Ok(line) => {
                 if line.trim().is_empty() {
                     continue;
@@ -279,11 +320,8 @@ fn wait_ready(spec: &Spec, l: &mut Launched, timeout: Duration) -> LaunchResult 
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => {
-                // 標準出力が閉じた = 終わった
-                let code = l.child.wait().ok().and_then(|s| s.code());
-                return LaunchResult::Exited(code);
-            }
+            // 標準出力が閉じた。終わったとは限らない (デスクトップ版が窓だけで動くこともある)。待ち続ける
+            Err(RecvTimeoutError::Disconnected) => stdout_closed = true,
         }
         if let Ok(Some(status)) = l.child.try_wait() {
             // 通知を読み切ってから終了を返す
@@ -299,9 +337,12 @@ fn wait_ready(spec: &Spec, l: &mut Launched, timeout: Duration) -> LaunchResult 
             }
             return LaunchResult::Exited(status.code());
         }
-        if spec.mode == Mode::Desktop && began.elapsed() >= DESKTOP_GRACE {
-            // デスクトップ版の ready は任意。プロセスが生きていれば起動したとみなす (確かめは --status で続ける)
-            return LaunchResult::Ready { pid: l.child.id(), url: String::new(), version: String::new(), reused: false, confirmed: false };
+        // デスクトップ版で ready がまだ: そのツール (起動したプロセスと子孫) の窓が出たか
+        if spec.mode == Mode::Desktop && Instant::now() >= next_window_look {
+            next_window_look = Instant::now() + WINDOW_POLL;
+            if (spec.window_probe)(root) {
+                return LaunchResult::Ready { pid: root, url: String::new(), version: String::new(), reused: false, confirmed: false };
+            }
         }
     }
 }
@@ -419,7 +460,8 @@ mod tests {
     use super::*;
 
     fn spec(mode: Mode) -> Spec {
-        Spec { app_id: "nlm.db-viewer".into(), program: "x.exe".into(), prefix: vec![], mode, envs: vec![] }
+        Spec { app_id: "nlm.db-viewer".into(), program: "x.exe".into(), prefix: vec![], mode, envs: vec![],
+               window_probe: std::sync::Arc::new(|_| false) }
     }
 
     #[test]

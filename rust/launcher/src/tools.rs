@@ -24,6 +24,8 @@ pub struct Started {
     pub pid: u32,
     pub url: String,
     pub message: String,
+    /// 起動を確かめられなかったが、プロセスは動いたまま (番号)。止めるかを利用者に聞く
+    pub still_running: u32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -41,7 +43,7 @@ pub struct Stopped {
 pub fn start(p: &Placement, t: &Trace, tool: &Tool, timeout: Duration) -> Result<Started> {
     if tool.contract == Contract::Legacy {
         let o = legacy::start(p, t, tool, timeout)?;
-        return Ok(Started { ok: o.ok, adopted: o.adopted, pid: o.pid, url: o.url, message: o.message });
+        return Ok(Started { ok: o.ok, adopted: o.adopted, pid: o.pid, url: o.url, message: o.message, still_running: 0 });
     }
     let spec = Spec::from_tool(tool);
     t.event(&Event { kind: "起動開始".into(), tool_name: tool.display_name.clone(), app_id: tool.app_id.clone(),
@@ -73,7 +75,13 @@ pub fn start(p: &Placement, t: &Trace, tool: &Tool, timeout: Duration) -> Result
             t.event(&Event { kind: if reused { "起動 (動いていたので引き継いだ)".into() } else { "起動".into() }, result: trace::OK.into(),
                              tool_name: tool.display_name.clone(), app_id: tool.app_id.clone(), tool_version: version, pid,
                              detail: crate::trace::redact(&url), ..Default::default() });
-            Started { ok: true, adopted: reused, pid, url, message: "起動しました".into() }
+            Started { ok: true, adopted: reused, pid, url, message: "起動しました".into(), still_running: 0 }
+        }
+        LaunchResult::NoWindow { pid } => {
+            let msg = format!("{} 秒待っても ready も窓も出ませんでした (プロセスは動いています: {pid})", timeout.as_secs());
+            t.event(&Event { kind: "起動失敗".into(), result: trace::FAILED.into(), tool_name: tool.display_name.clone(),
+                             app_id: tool.app_id.clone(), pid, cause: msg.clone(), ..Default::default() });
+            Started { ok: false, message: msg, still_running: pid, ..Default::default() }
         }
         other => {
             let msg = match other {
@@ -85,7 +93,7 @@ pub fn start(p: &Placement, t: &Trace, tool: &Tool, timeout: Duration) -> Result
                     contract::stop_launched(&launched);
                     format!("契約の形に合わない: {why}")
                 }
-                LaunchResult::Ready { .. } => unreachable!(),
+                LaunchResult::Ready { .. } | LaunchResult::NoWindow { .. } => unreachable!(),
             };
             t.event(&Event { kind: "起動失敗".into(), result: trace::FAILED.into(), tool_name: tool.display_name.clone(),
                              app_id: tool.app_id.clone(), cause: msg.clone(), ..Default::default() });

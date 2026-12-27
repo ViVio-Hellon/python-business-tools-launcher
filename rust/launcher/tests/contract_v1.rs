@@ -52,6 +52,7 @@ impl Fake {
                 ("FAKE_TOOL_STATE_DIR".into(), self.state.path().to_string_lossy().into_owned()),
                 ("PYTHONIOENCODING".into(), "utf-8".into()),
             ],
+            window_probe: contract::real_window_probe(),
         }
     }
     fn cleanup(&self) {

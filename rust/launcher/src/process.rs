@@ -185,6 +185,24 @@ pub fn close_windows(pid: u32) -> bool {
     }
 }
 
+/// その番号と子孫のプロセスに、見えている窓 (題名のある最上位の窓) が1つでもあるか。
+/// 他のプロセスの窓は見ない。Windows 以外には窓が無いので偽
+pub fn has_window_in_tree(root: u32) -> bool {
+    if root == 0 || !alive(root) {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let mut pids = vec![root];
+        pids.extend(descendants(root));
+        win::any_visible_window(&pids)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// 子孫 (子・孫…)。親の番号から辿る
 pub fn descendants(root: u32) -> Vec<u32> {
     let table = parent_table();
@@ -300,6 +318,36 @@ mod win {
             let _ = CloseHandle(h);
         }
         ok
+    }
+
+    pub fn any_visible_window(pids: &[u32]) -> bool {
+        use windows::Win32::Foundation::{HWND, LPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetWindow, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, GW_OWNER,
+        };
+        struct Search<'a> {
+            pids: &'a [u32],
+            found: bool,
+        }
+        unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> windows::core::BOOL {
+            let s = unsafe { &mut *(data.0 as *mut Search) };
+            let mut owner = 0u32;
+            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut owner)) };
+            if s.pids.contains(&owner)
+                && unsafe { IsWindowVisible(hwnd) }.as_bool()
+                && unsafe { GetWindow(hwnd, GW_OWNER) }.map(|h| h.0.is_null()).unwrap_or(true)
+                && unsafe { GetWindowTextLengthW(hwnd) } > 0
+            {
+                s.found = true;
+                return windows::core::BOOL(0);
+            }
+            windows::core::BOOL(1)
+        }
+        let mut search = Search { pids, found: false };
+        unsafe {
+            let _ = EnumWindows(Some(visit), LPARAM(&mut search as *mut _ as isize));
+        }
+        search.found
     }
 
     pub fn close_windows(pid: u32) -> bool {
