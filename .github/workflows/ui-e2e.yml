@@ -1,0 +1,122 @@
+name: ui-e2e
+
+# C5: press the real buttons of the Rust launcher (UI Automation + mouse) with fake tools, and compare the
+# results with the current Python launcher doing the same steps. Then test the trial start (find the current
+# launcher, ask to close it, restart it) and build the zip for trying on a real PC. Made-up names only.
+on:
+  push:
+    branches: [claude/web-app-foundation-spec-mtk7zk]
+    paths:
+      - "rust/**"
+      - ".github/workflows/ui-e2e.yml"
+  workflow_dispatch:
+
+jobs:
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Rust toolchain
+        run: rustup show
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            rust/target
+          key: ui-e2e-${{ hashFiles('rust/Cargo.lock') }}
+      - name: Build
+        working-directory: rust
+        run: |
+          cargo build --release -p launcher-ui --bins
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          cargo build --release -p launcher --bin launcher-waiter
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          cargo build --release -p launcher-ui --example fake_browser_keep
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+
+      - name: Python launcher - same steps (reference)
+        timeout-minutes: 8
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python rust\compat\python_ui_scenario.py "$env:RUNNER_TEMP\py_ui.json"
+
+      - name: Rust launcher - real button presses
+        timeout-minutes: 12
+        shell: powershell
+        env:
+          PYTHONIOENCODING: utf-8
+          USERNAME: user-01
+          COMPUTERNAME: PC-001
+        run: |
+          $src = "$env:RUNNER_TEMP\e2esrc"
+          $info = python rust\compat\make_trial_source.py $src --scenario | ConvertFrom-Json
+          $before = @((Get-FileHash $info.db).Hash, (Get-FileHash $info.master).Hash)
+          $trial = "$env:RUNNER_TEMP\e2etrial"
+          New-Item -ItemType Directory -Force "$trial\home\config" | Out-Null
+          $fake = (Resolve-Path rust\target\release\examples\fake_browser_keep.exe).Path
+          $cfg = @{ browser = @{ preferred = @(); extra_paths = @($fake) } } | ConvertTo-Json -Depth 4
+          [IO.File]::WriteAllText("$trial\home\config\launcher.json", $cfg)
+          $env:BTL_FAKE_BROWSER_LOG = "$env:RUNNER_TEMP\fake_browser.log"
+          $tools = ($info.tools | ConvertTo-Json -Compress)
+          powershell -NoProfile -ExecutionPolicy Bypass -File rust\compat\ui_drive.ps1 -Exe (Resolve-Path rust\target\release\launcher.exe).Path -Local $info.local -HomeDir $info.home -Trial $trial -Out "$env:RUNNER_TEMP\rs_ui.json" -Shots screens\e2e -ToolsJson $tools
+          if ($LASTEXITCODE -ne 0) { throw "ui_drive failed" }
+          $after = @((Get-FileHash $info.db).Hash, (Get-FileHash $info.master).Hash)
+          Write-Output "real db unchanged: $($before[0] -eq $after[0]) / real master unchanged: $($before[1] -eq $after[1])"
+          if ($before[0] -ne $after[0] -or $before[1] -ne $after[1]) { throw "real data was written" }
+          Get-Content $env:BTL_FAKE_BROWSER_LOG -ErrorAction SilentlyContinue
+
+      - name: Compare with the Python launcher
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          python rust\compat\compare_ui.py "$env:RUNNER_TEMP\py_ui.json" "$env:RUNNER_TEMP\rs_ui.json"
+          if ($LASTEXITCODE -ne 0) { throw "differs from the Python launcher" }
+
+      - name: Trial start finds, closes and restarts the current launcher
+        timeout-minutes: 6
+        shell: powershell
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File rust\compat\trial_find_test.ps1 -Exe (Resolve-Path rust\target\release\launcher.exe).Path
+          if ($LASTEXITCODE -ne 0) { throw "trial start check failed" }
+
+      - name: Package for trying on a real PC (one folder, double-click only)
+        shell: pwsh
+        run: |
+          $pkg = "package"
+          New-Item -ItemType Directory -Force $pkg | Out-Null
+          Copy-Item rust\target\release\launcher.exe, rust\target\release\launcher-waiter.exe $pkg
+          Copy-Item "rust\deploy\trial\試しに起動.bat" $pkg
+          Copy-Item "docs\段階C5_実機の手順.md" "$pkg\手順.md"
+          $required = @("試しに起動.bat", "launcher.exe", "launcher-waiter.exe", "手順.md")
+          $missing = @($required | Where-Object { -not (Test-Path (Join-Path $pkg $_)) })
+          if ($missing.Count -gt 0) { throw ("missing in package: " + ($missing -join ", ")) }
+          Get-ChildItem $pkg | ForEach-Object { Write-Output ("{0}  {1}" -f $_.Name, $_.Length) }
+
+      - name: Print screenshots as base64 (artifact storage is not reachable from the review session)
+        if: always()
+        shell: pwsh
+        run: |
+          if (-not (Test-Path screens)) { exit 0 }
+          Get-ChildItem screens -Recurse -Filter *.png | Sort-Object FullName | ForEach-Object {
+            $rel = $_.FullName.Substring((Resolve-Path screens).Path.Length + 1)
+            $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
+            Write-Output "==PNG-BEGIN== $rel"
+            for ($i = 0; $i -lt $b64.Length; $i += 16000) { Write-Output ("==PNG== " + $b64.Substring($i, [Math]::Min(16000, $b64.Length - $i))) }
+            Write-Output "==PNG-END== $rel"
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-trial
+          path: package/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-e2e-screens
+          path: screens

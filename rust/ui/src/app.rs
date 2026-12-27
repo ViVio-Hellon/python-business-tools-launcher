@@ -126,19 +126,104 @@ pub fn fatal(message: &str) {
     }
 }
 
-/// 試しの起動: 本物を読むだけで写し、写しの場所を返す
-fn prepare_trial(opts: &Options) -> Result<Placement, String> {
+/// 確かめの窓を出して、押したボタンの番号を返す (イベントループを始める前に使う)
+pub fn ask_blocking(text: &str, buttons: &[&str]) -> i32 {
+    let Ok(w) = MessageWindow::new() else { return -1 };
+    w.set_heading(NAME.into());
+    w.set_message(text.into());
+    w.set_buttons(model(buttons.iter().map(|b| SharedString::from(*b)).collect()));
+    let answer = Rc::new(std::cell::Cell::new(-1));
+    let a2 = answer.clone();
+    let weak = w.as_weak();
+    w.on_answered(move |i| { a2.set(i); if let Some(w) = weak.upgrade() { let _ = w.hide(); } });
+    let _ = w.run();
+    answer.get()
+}
+
+/// いまのランチャー (Python 版) のフォルダーか (Start.vbs と launcher.py がある)
+fn is_launcher_home(dir: &Path) -> bool {
+    dir.join("Start.vbs").is_file() && dir.join("launcher.py").is_file()
+}
+
+/// いまのランチャーの場所を、この PC の手がかりから見つける (書き換えの手間をなくす)。
+/// 1. 動いているいまのランチャーのロック (app_root) / 2. いまのランチャーの記録 (「アプリ本体: …」の行。新しい順) /
+/// 3. デスクトップ・スタートメニューの Start.vbs へのショートカット。見つからなければ None
+pub fn find_python_home(real_local: &Path) -> Option<PathBuf> {
+    if let Some(info) = guard::read(&real_local.join("runtime").join("launcher.lock")) {
+        let d = PathBuf::from(&info.app_root);
+        if is_launcher_home(&d) { return Some(d); }
+    }
+    // 記録: ローカルの logs\launcher と、設定DB の log_dir (読むだけ)
+    let mut dirs = vec![real_local.join("logs").join("launcher"), real_local.join("logs")];
+    if let Ok(s) = Settings::open_read_only(&real_local.join("data").join("launcher.db")) {
+        let d = s.get_pc_setting("log_dir").unwrap_or_default();
+        if !d.trim().is_empty() { dirs.push(PathBuf::from(launcher::expand_env(d.trim())).join("launcher")); }
+    }
+    let mut logs: Vec<(std::time::SystemTime, PathBuf)> = dirs.iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+        .map(|e| e.path()).filter(|p| p.extension().map(|x| x == "log").unwrap_or(false))
+        .filter_map(|p| p.metadata().and_then(|m| m.modified()).ok().map(|t| (t, p))).collect();
+    logs.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, log) in logs.iter().take(30) {
+        let bytes = std::fs::read(log).unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes);
+        for line in text.lines().rev() {
+            if let Some(i) = line.find("アプリ本体: ") {
+                let d = PathBuf::from(line[i + "アプリ本体: ".len()..].trim());
+                if is_launcher_home(&d) { return Some(d); }
+            }
+        }
+    }
+    for lnk in shortcut_candidates() {
+        if let Some(target) = native::shortcut_target(&lnk) {
+            if target.file_name().map(|n| n.to_string_lossy().eq_ignore_ascii_case("Start.vbs")).unwrap_or(false) {
+                if let Some(d) = target.parent() { if is_launcher_home(d) { return Some(d.to_path_buf()); } }
+            }
+        }
+    }
+    None
+}
+
+fn shortcut_candidates() -> Vec<PathBuf> {
+    let mut dirs = vec![PathBuf::from(launcher::desktop_dir())];
+    for v in ["APPDATA", "PUBLIC", "ProgramData"] {
+        if let Ok(base) = std::env::var(v) {
+            let b = PathBuf::from(base);
+            dirs.push(b.join("Microsoft").join("Windows").join("Start Menu").join("Programs"));
+            dirs.push(b.join("Microsoft").join("Windows").join("Start Menu").join("Programs").join("Startup"));
+            dirs.push(b.join("Desktop"));
+        }
+    }
+    dirs.iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten()).map(|e| e.path())
+        .filter(|p| p.extension().map(|x| x.eq_ignore_ascii_case("lnk")).unwrap_or(false)).collect()
+}
+
+/// 試しの起動: 本物を読むだけで写し、写しの場所と、いまのランチャーの場所を返す
+fn prepare_trial(opts: &Options) -> Result<(Placement, Option<PathBuf>), String> {
     let real_local = opts.local.clone().unwrap_or_else(launcher::placement::default_local_root);
     let trial_root = opts.trial_dir.clone().unwrap_or_else(|| {
         real_local.parent().map(|d| d.join("BusinessToolsLauncher-trial")).unwrap_or_else(|| PathBuf::from("BusinessToolsLauncher-trial"))
     });
-    let real_home = opts.home.clone().or_else(|| {
-        // 最後に使ったホーム (Python 版の設定DB の近くには無いので、配布先フォルダの手がかりから)
-        std::fs::read_to_string(real_local.join("app").join("last_home.txt")).ok().map(|s| PathBuf::from(s.trim_start_matches('\u{feff}').trim()))
-    });
-    // いまのランチャーが動いていれば試さない (同じ PC で同時に動かさない)
-    if let Some(info) = guard::real_launcher_running(&real_local.join("runtime").join("launcher.lock")) {
-        return Err(format!("いまのランチャーが動いています (pid {})。\nいまのランチャーを［終了］してから、もう一度試してください。", info.pid));
+    let mut real_home = opts.home.clone().filter(|h| h.is_dir()).or_else(|| find_python_home(&real_local));
+    if real_home.is_none() {
+        // 見つからないときだけ、フォルダーを選ぶ窓を出す
+        ask_blocking("いまのランチャーの場所が見つかりませんでした。\n次の窓で、いまのランチャーのフォルダー (Start.vbs のある共有フォルダー) を選んでください。", &["フォルダーを選ぶ"]);
+        real_home = native::pick_folder(None, "いまのランチャーのフォルダー (Start.vbs のある所) を選ぶ");
+        if real_home.is_none() { return Err("いまのランチャーの場所が選ばれなかったので、試しをやめました。".into()); }
+    }
+    // いまのランチャーが動いていれば、閉じてよいかを聞く (同じ PC で同時に動かさない)
+    let real_lock = real_local.join("runtime").join("launcher.lock");
+    if let Some(info) = guard::real_launcher_running(&real_lock) {
+        let a = ask_blocking("いまのランチャーが動いています。\n試しを始めるため、いまのランチャーを閉じてよいですか?\n(ツールは止めません。試しが終わったら、いまのランチャーを起動し直します)", &["やめる", "閉じて始める"]);
+        if a != 1 { return Err("試しをやめました (いまのランチャーはそのままです)。".into()); }
+        // 番号・起動時刻・道を確かめてから止める (名前では止めない)
+        let id = Identity::of(info.pid).filter(|_| guard::holder_alive(&info)).ok_or("いまのランチャーを確かめられませんでした")?;
+        launcher::process::close_windows(id.pid);
+        let end = Instant::now() + Duration::from_secs(5);
+        while id.still_same() && Instant::now() < end { std::thread::sleep(Duration::from_millis(200)); }
+        if id.still_same() { launcher::process::terminate_verified(&id); }
+        let end = Instant::now() + Duration::from_secs(5);
+        while id.still_same() && Instant::now() < end { std::thread::sleep(Duration::from_millis(200)); }
+        if id.still_same() { return Err("いまのランチャーを閉じられませんでした。手で［終了］してから、もう一度試してください。".into()); }
     }
     let local = trial_root.join("local");
     let home = trial_root.join("home");
@@ -196,7 +281,7 @@ fn prepare_trial(opts: &Options) -> Result<Placement, String> {
             real_db.display(), real_home.as_ref().map(|h| h.display().to_string()).unwrap_or("(なし)".into())))
             .map_err(|e| e.to_string())?;
     }
-    Ok(Placement::new(home, local))
+    Ok((Placement::new(home, local), real_home))
 }
 
 /// SQLite を読むだけで開き、写しを作る (VACUUM INTO。もとのファイルには書かない)
@@ -216,8 +301,11 @@ mod rusqlite_shim {
 }
 
 pub fn run(opts: Options) -> Result<(), String> {
+    let mut python_home = None;
     let p = if opts.trial {
-        prepare_trial(&opts)?
+        let (p, h) = prepare_trial(&opts)?;
+        python_home = h;
+        p
     } else {
         let home = opts.home.clone().ok_or("--home <ランチャーのフォルダー> を指定してください (ふつうは Start.vbs が指定します)")?;
         match &opts.local {
@@ -248,9 +336,19 @@ pub fn run(opts: Options) -> Result<(), String> {
             return Err(format!("ランチャーはもう動いています (pid {})。\n画面のどこかにバーが出ています。", info.pid));
         }
     }
+    let restart = opts.trial && std::env::var("BTL_TRIAL_NO_RESTART").is_err();
     let result = run_inner(p.clone(), opts);
     guard::release(&p.lock_file());
     if let Some(l) = real_lock { guard::release(&l); }
+    // 試しが終わったら、いまのランチャーを起動し直す
+    if restart {
+        if let Some(h) = python_home.filter(|h| h.join("Start.vbs").is_file()) {
+            let mut cmd = std::process::Command::new("wscript.exe");
+            cmd.arg(h.join("Start.vbs")).current_dir(&h);
+            launcher::process::detach(&mut cmd);
+            let _ = cmd.spawn();
+        }
+    }
     result
 }
 
@@ -331,7 +429,15 @@ fn wire_bar(app: &Shared, bar: &BarWindow) {
         }
     });
     bar.on_open_clicked({ let app = app.clone(); move || { let id = app.borrow().selected.clone(); if !id.is_empty() { on_tool(&app, &id); } } });
-    bar.on_stop_one({ let app = app.clone(); move |id| stop_tool(&app, id.as_str(), false) });
+    bar.on_stop_one({ let app = app.clone(); move |id| {
+        // いまと同じく、止める前に確かめる (ほかのツールとランチャーはそのまま)
+        let name = app.borrow().name_of(id.as_str());
+        let app2 = app.clone();
+        let id = id.to_string();
+        message(&app, NAME, &format!("{name} を終了しますか?\n\nほかのツールやランチャーはそのまま使えます。"), &["いいえ", "はい"], -1, move |i| {
+            if i == 1 { stop_tool(&app2, &id, false); }
+        });
+    } });
     bar.on_stop_all({
         let app = app.clone();
         move || { for id in app.borrow().running_ids() { stop_tool(&app, &id, false); } }

@@ -189,3 +189,27 @@ pub fn open_folder(path: &std::path::Path) -> bool {
 pub fn window<T: ComponentHandle>(c: &T) -> &slint::Window {
     c.window()
 }
+
+/// ショートカット (.lnk) の行き先。読めなければ None
+pub fn shortcut_target(lnk: &std::path::Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    unsafe {
+        use windows::core::{Interface, HSTRING};
+        use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ};
+        use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let file: IPersistFile = link.cast().ok()?;
+        file.Load(&HSTRING::from(lnk.as_os_str()), STGM_READ).ok()?;
+        let mut buf = [0u16; 1024];
+        link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
+        let len = buf.iter().position(|c| *c == 0).unwrap_or(0);
+        if len == 0 { return None; }
+        return Some(PathBuf::from(String::from_utf16_lossy(&buf[..len])));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = lnk;
+        None
+    }
+}

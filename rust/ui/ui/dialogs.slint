@@ -51,7 +51,7 @@ export component PasswordWindow inherits Window {
         padding: 18px;
         spacing: 10px;
         Text { text: root.message; color: Theme.fg; font-size: Theme.font-size; wrap: word-wrap; }
-        pw := Field { text <=> root.value; field-width: 260px; password: true; accepted => { root.ok(); } }
+        pw := Field { text <=> root.value; field-width: 260px; password: true; label: "管理者パスワード"; accepted => { root.ok(); } }
         if root.problem != "": Text { text: root.problem; color: Theme.state-error; font-size: Theme.font-size-small; wrap: word-wrap; }
         HorizontalLayout {
             spacing: 8px;

@@ -12,6 +12,11 @@ export component FlatButton inherits Rectangle {
     in property <length> pad-y: 5px;
     in property <bool> enabled: true;
     callback clicked();
+    // 画面を読む道具 (と自動の試験) から押せるボタンにする
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
     background: touch.has-hover && root.enabled ? root.hover : root.base;
     min-width: label.preferred-width + 2 * root.pad-x;
     min-height: label.preferred-height + 2 * root.pad-y;
@@ -34,6 +39,11 @@ export component BigCheck inherits Rectangle {
     in-out property <bool> checked;
     in property <bool> dim: false;
     callback toggled();
+    in property <string> label;
+    accessible-role: checkbox;
+    accessible-label: root.label;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.checked = !root.checked; root.toggled(); }
     width: 20px;
     height: 20px;
     border-radius: 3px;
@@ -59,6 +69,7 @@ export component Field inherits Rectangle {
     in-out property <string> text;
     in property <length> field-width: 160px;
     in property <bool> password: false;
+    in property <string> label;
     callback edited();
     callback accepted();
     background: Theme.input-bg;
@@ -69,6 +80,7 @@ export component Field inherits Rectangle {
     height: 24px;
     clip: true;
     input := TextInput {
+        accessible-label: root.label;
         x: 4px;
         width: parent.width - 8px;
         text <=> root.text;

@@ -15,6 +15,9 @@ component MenuItem inherits Rectangle {
     in property <string> text;
     in property <color> text-color: Theme.fg;
     callback clicked();
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
     height: 30px;
     background: ta.has-hover ? Theme.button-hover : transparent;
     Text { x: 12px; text: root.text; color: root.text-color; font-size: Theme.font-size; vertical-alignment: center; }

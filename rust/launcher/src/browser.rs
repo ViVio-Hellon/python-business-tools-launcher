@@ -66,7 +66,8 @@ impl BrowserConfig {
         }
         if let Some(list) = b.get("preferred").and_then(|p| p.as_array()) {
             let order: Vec<String> = list.iter().filter_map(|x| x.as_str()).filter(|x| KNOWN.contains(x)).map(str::to_string).collect();
-            if !order.is_empty() {
+            // 空の並びをはっきり書いたときは、extra_paths だけを使う (試験の偽ブラウザー)
+            if !order.is_empty() || list.is_empty() {
                 c.preferred = order;
             }
         }

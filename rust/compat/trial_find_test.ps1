@@ -1,0 +1,51 @@
+﻿# C5: 試しの起動が、いまのランチャーの場所を記録から見つけ、閉じてよいかを聞き、閉じてから始め、
+# 終わったら起動し直すかを確かめる (Actions の試験。作り物のフォルダーだけ)。Windows PowerShell 5.1 (BOM 付き UTF-8)。
+param([string]$Exe)
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$root = "$env:RUNNER_TEMP\findtest"
+$home2 = "$root\share\launcher folder"
+$local = "$root\real_local"
+New-Item -ItemType Directory -Force $home2, "$local\runtime", "$local\logs\launcher", "$local\data" | Out-Null
+Set-Content "$home2\launcher.py" "# dummy" -Encoding ASCII
+$marker = "$root\restarted.txt"
+Set-Content "$home2\Start.vbs" ("CreateObject(`"Scripting.FileSystemObject`").CreateTextFile(`"" + $marker + "`").Close") -Encoding ASCII
+# the current launcher's log line (the trial finds the folder from it)
+[IO.File]::WriteAllText("$local\logs\launcher\launcher_PC-001_20261227.log", "2026/12/27 09:00:00 | launcher | INFO | アプリ本体: $home2`r`n", (New-Object Text.UTF8Encoding $false))
+# a running "current launcher" holding the lock (app_root left empty so the log is used)
+$dummy = Start-Process python -ArgumentList @("-c", "`"import time; time.sleep(600)`"") -PassThru
+Start-Sleep -Seconds 2
+$start = [double]([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0)
+$lock = @{ app_id = "nlm.business-tools-launcher"; pid = $dummy.Id; started_at = $start; python = "python"; app_root = "" } | ConvertTo-Json
+[IO.File]::WriteAllText("$local\runtime\launcher.lock", $lock)
+$p = Start-Process -FilePath $Exe -ArgumentList @("--trial", "--local", "`"$local`"", "--trial-dir", "`"$root\trial`"") -PassThru
+$A = [System.Windows.Automation.AutomationElement]
+$TS = [System.Windows.Automation.TreeScope]
+function Find-Button($name) {
+  foreach ($w in $A::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+    $e = $w.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $name)))
+    if ($e) { return $e }
+  }
+  return $null
+}
+$btn = $null; $end = (Get-Date).AddSeconds(20)
+while (-not $btn -and (Get-Date) -lt $end) { $btn = Find-Button "閉じて始める"; Start-Sleep -Milliseconds 400 }
+$asked = $null -ne $btn
+if ($btn) { $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+Start-Sleep -Seconds 5
+$closed = $dummy.HasExited
+$quit = $null; $end = (Get-Date).AddSeconds(20)
+while (-not $quit -and (Get-Date) -lt $end) { $quit = Find-Button "終了"; Start-Sleep -Milliseconds 400 }
+if ($quit) { $quit.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+$end = (Get-Date).AddSeconds(15)
+while (-not (Test-Path $marker) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 400 }
+$restarted = Test-Path $marker
+$copied = Test-Path "$root\trial\README_試し.txt"
+$foundHome = (Get-Content "$root\trial\README_試し.txt" -Encoding UTF8 -Raw) -like "*launcher folder*"
+Write-Output "asked to close the current launcher: $asked"
+Write-Output "current launcher closed: $closed"
+Write-Output "found the current launcher folder from its log: $foundHome"
+Write-Output "restarted the current launcher after the trial: $restarted"
+if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+if (-not $dummy.HasExited) { Stop-Process -Id $dummy.Id -Force }
+if (-not ($asked -and $closed -and $restarted -and $copied -and $foundHome)) { throw "trial start check failed" }

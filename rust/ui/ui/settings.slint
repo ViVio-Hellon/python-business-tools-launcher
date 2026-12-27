@@ -65,6 +65,9 @@ component NavItem inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
     callback clicked();
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
     height: 40px;
     background: root.selected ? Theme.nav-selected : touch.has-hover ? #222b36 : transparent;
     Text { x: 16px; text: root.text; color: Theme.fg; font-size: Theme.font-size; vertical-alignment: center; }
@@ -111,7 +114,7 @@ component CheckLine inherits HorizontalLayout {
     callback toggled();
     spacing: 8px;
     alignment: start;
-    VerticalLayout { alignment: center; BigCheck { checked <=> root.checked; toggled => { root.toggled(); } } }
+    VerticalLayout { alignment: center; BigCheck { checked <=> root.checked; label: root.text; toggled => { root.toggled(); } } }
     Label { text: root.text; }
 }
 
@@ -468,7 +471,7 @@ component LocalSection inherits Rectangle {
             spacing: 10px;
             alignment: start;
             Label { text: "このPCのモード"; font-weight: 700; }
-            Field { text <=> root.pc-mode; field-width: 150px; }
+            Field { text <=> root.pc-mode; field-width: 150px; label: "このPCのモード"; }
             Wrap { text: "(例: 中板 / 小板。空でも動きます)"; vertical-alignment: center; }
         }
         Text { text: "バーの位置"; color: Theme.fg; font-weight: 700; font-size: Theme.font-size; }

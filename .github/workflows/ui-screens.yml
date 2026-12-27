@@ -60,35 +60,6 @@ jobs:
             Start-Sleep -Seconds 1
           }
           Remove-Item Env:SLINT_SCALE_FACTOR
-      - name: Trial run against made-up real data
-        shell: pwsh
-        env:
-          PYTHONIOENCODING: utf-8
-          USERNAME: user-01
-          COMPUTERNAME: PC-001
-        run: |
-          $info = python rust\compat\make_trial_source.py "$env:RUNNER_TEMP\trialsrc" | ConvertFrom-Json
-          $before = @((Get-FileHash $info.db).Hash, (Get-FileHash $info.master).Hash)
-          $trial = "$env:RUNNER_TEMP\trial"
-          $p = Start-Process -FilePath rust\target\release\launcher.exe -ArgumentList @("--trial", "--local", "`"$($info.local)`"", "--home", "`"$($info.home)`"", "--trial-dir", "`"$trial`"") -PassThru
-          Start-Sleep -Seconds 15
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
-          $bmp.Save("screens\trial_run.png", [System.Drawing.Imaging.ImageFormat]::Png)
-          $alive = -not $p.HasExited
-          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 1
-          $after = @((Get-FileHash $info.db).Hash, (Get-FileHash $info.master).Hash)
-          Write-Output "launcher alive after 15s: $alive"
-          Get-ChildItem "$trial\local\logs" -Recurse -Filter *.log | ForEach-Object { Write-Output "--- $($_.Name)"; Get-Content $_.FullName -Encoding UTF8 }
-          Write-Output "trial copy exists: $(Test-Path "$trial\local\data\launcher.db") $(Test-Path "$trial\share")"
-          Write-Output "real db unchanged: $($before[0] -eq $after[0])"
-          Write-Output "real master unchanged: $($before[1] -eq $after[1])"
-          if (-not $alive) { throw "launcher.exe exited" }
-          if ($before[0] -ne $after[0] -or $before[1] -ne $after[1]) { throw "real data was written" }
-          if (-not (Test-Path "$trial\local\data\launcher.db")) { throw "no trial copy" }
       - name: Print screenshots as base64 (artifact storage is not reachable from the review session)
         if: always()
         shell: pwsh
@@ -103,10 +74,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: launcher-trial-windows
-          path: |
-            rust/target/release/launcher.exe
-            rust/target/release/launcher-waiter.exe
-            rust/deploy/trial/試しに起動.bat
-            docs/段階C5_実機の手順.md
-            screens
+          name: ui-screens
+          path: screens
