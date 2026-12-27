@@ -73,8 +73,8 @@ def make(local: str, home: str) -> dict:
                                 app_id="nlm.all-tools"),
          tool_master.MasterTool(0, name="DBビューア", start_command=str(viewer), app_id="nlm.db-viewer",
                                 port=8790)],
-        pcs=[tool_master.MasterPc(0, login_id="", pc_name="NLM-NGY-240601", tool_nos=(-1, -2)),
-             tool_master.MasterPc(0, login_id="xfa-line", pc_name="NLM-NGY-240601", tool_nos=(-2,)),
+        pcs=[tool_master.MasterPc(0, login_id="", pc_name="PC-001", tool_nos=(-1, -2)),
+             tool_master.MasterPc(0, login_id="user-01", pc_name="PC-001", tool_nos=(-2,)),
              tool_master.MasterPc(0, login_id="", pc_name="", tool_nos=(-1,))])
     return read(local, home, already=(app_config, distribution, tool_master, tool_registry))
 

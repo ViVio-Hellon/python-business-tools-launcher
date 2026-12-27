@@ -30,6 +30,17 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
         run: python rust\compat\python_screens.py screens\python
+      - name: Print screenshots as base64 (artifact storage is not reachable from the review session)
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem screens -Recurse -Filter *.png | Sort-Object FullName | ForEach-Object {
+            $rel = $_.FullName.Substring((Resolve-Path screens).Path.Length + 1)
+            $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
+            Write-Output "==PNG-BEGIN== $rel"
+            for ($i = 0; $i -lt $b64.Length; $i += 16000) { Write-Output ("==PNG== " + $b64.Substring($i, [Math]::Min(16000, $b64.Length - $i))) }
+            Write-Output "==PNG-END== $rel"
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

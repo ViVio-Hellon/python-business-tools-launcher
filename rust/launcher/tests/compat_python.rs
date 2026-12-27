@@ -118,10 +118,10 @@ fn python_版が作ったデータを同じに読める() {
     assert!(m.tools[0].candidates()[0].ends_with("日報\\Start.vbs"), "%DESKTOP% を展開する");
     assert!(!m.tools[0].candidates()[0].contains("%DESKTOP%"));
     // この端末の行: 両方合う行 > PC 名だけの行 > どちらも空欄
-    let both = m.row_for("xfa-line", "NLM-NGY-240601").unwrap();
-    assert_eq!(both.login_id, "xfa-line");
+    let both = m.row_for("user-01", "PC-001").unwrap();
+    assert_eq!(both.login_id, "user-01");
     assert_eq!(m.tools_of(both).len(), 1);
-    let pc_only = m.row_for("someone", "nlm-ngy-240601").unwrap();
+    let pc_only = m.row_for("someone", "pc-001").unwrap();
     assert_eq!(pc_only.login_id, "", "PC 名は大文字小文字を問わない");
     assert_eq!(m.tools_of(pc_only).len(), 2);
     let any = m.row_for("someone", "OTHER-PC").unwrap();

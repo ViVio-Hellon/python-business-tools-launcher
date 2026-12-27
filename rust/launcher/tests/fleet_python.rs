@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use launcher::fleet;
 use serde_json::Value;
 
-const LOGIN: &str = "line01";
-const PC: &str = "PC-TEST-01";
+const LOGIN: &str = "user-01";
+const PC: &str = "PC-001";
 
 fn python() -> Option<String> {
     let p = std::env::var("BTL_PYTHON").ok().or_else(|| {
@@ -64,7 +64,7 @@ fn 印と返事と依頼を読み合う() {
     s.py_run(&["begin", "nlm.all-tools", "日報複合ツール", r"\\srv\tools\日報\start.bat"]);
     let marks = fleet::under_maintenance(&s.master).unwrap();
     let m = &marks["nlm.all-tools"];
-    assert_eq!((m.name.as_str(), m.started_by.as_str()), ("日報複合ツール", "line01 / PC-TEST-01"));
+    assert_eq!((m.name.as_str(), m.started_by.as_str()), ("日報複合ツール", "user-01 / PC-001"));
     assert_eq!(m.started_at.len(), 26, "マイクロ秒まで: {}", m.started_at);
     // Rust が付けた印 (ランチャーの印も) を Python が読む
     fleet::begin(&s.master, fleet::LAUNCHER_MARK, "ランチャー", "", "").unwrap();

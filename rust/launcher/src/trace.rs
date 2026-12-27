@@ -227,7 +227,7 @@ mod tests {
     fn ファイル名は_python_と同じ決まり() {
         assert_eq!(file_name("出来事", &["PC-1", "202612"], ".csv"), "launcher_出来事_PC-1_202612.csv");
         assert_eq!(file_name("", &["PC-1", "20261227"], ".log"), "launcher_PC-1_20261227.log");
-        assert_eq!(safe("NLM NGY:24/06"), "NLM_NGY_24_06");
+        assert_eq!(safe("PC 001:24/06"), "PC_001_24_06");
     }
 
     #[test]
