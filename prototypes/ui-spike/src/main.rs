@@ -247,7 +247,12 @@ fn selftest(
     match bar.upgrade().and_then(|b| win::hwnd_of(b.window())) {
         Some(h) => {
             let s = win::styles(h);
-            check("bar_no_frame", !s.caption && !s.thick_frame, format!("{s:?}"));
+            // winit は枠なしの窓でも WS_CAPTION を残し、枠の領域を 0 にして消す。
+            // なので「窓の外形と中身 (クライアント領域) の大きさが同じ」で確かめる
+            let (ww, wh) = win::window_size(h);
+            let (cw, ch) = win::client_size(h);
+            check("bar_no_frame", ww == cw && wh == ch,
+                  format!("外形 {ww}x{wh} / 中身 {cw}x{ch} / {s:?}"));
             check("bar_topmost", s.topmost, format!("{s:?}"));
             check("bar_not_in_taskbar", s.tool_window && !s.app_window, format!("{s:?}"));
             check("bar_visible", s.visible, format!("{s:?}"));
@@ -374,6 +379,14 @@ mod win {
         (r.left, r.top)
     }
 
+    pub fn client_size(hwnd: HWND) -> (i32, i32) {
+        let mut r = RECT::default();
+        unsafe {
+            let _ = GetClientRect(hwnd, &mut r);
+        }
+        (r.right - r.left, r.bottom - r.top)
+    }
+
     pub fn move_window(hwnd: HWND, x: i32, y: i32) {
         unsafe {
             let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
@@ -448,6 +461,7 @@ mod win {
     pub fn work_area(_: usize) -> Option<(i32, i32, i32, i32)> { None }
     pub fn window_size(_: H) -> (i32, i32) { (0, 0) }
     pub fn window_pos(_: H) -> (i32, i32) { (0, 0) }
+    pub fn client_size(_: H) -> (i32, i32) { (0, 0) }
     pub fn move_window(_: H, _: i32, _: i32) {}
     pub fn dpi_of(_: H) -> u32 { 96 }
     pub fn scale_of(_: H) -> f32 { 1.0 }
