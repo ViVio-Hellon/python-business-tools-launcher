@@ -34,6 +34,12 @@ $asked = $null -ne $btn
 if ($btn) { $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
 Start-Sleep -Seconds 5
 $closed = $dummy.HasExited
+foreach ($w in $A::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+  $texts = @($w.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join " | "
+  Write-Output ("window: " + $w.Current.Name + " :: " + $texts.Substring(0, [Math]::Min(400, $texts.Length)))
+}
+Write-Output ("dummy pid " + $dummy.Id + " exited " + $dummy.HasExited)
+Get-Process -Id $dummy.Id -ErrorAction SilentlyContinue | Format-List Id, ProcessName, Path, StartTime
 $quit = $null; $end = (Get-Date).AddSeconds(20)
 while (-not $quit -and (Get-Date) -lt $end) { $quit = Find-Button "終了"; Start-Sleep -Milliseconds 400 }
 if ($quit) { $quit.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
