@@ -77,6 +77,8 @@ pub struct App {
     pub refused: BTreeSet<String>,
     pub last_place: Option<(i32, i32)>,
     pub manual_place: Option<(i32, i32)>,
+    /// 起動中のツールの進み具合 (progress の message と、いまの待つ上限)
+    pub waiting: BTreeMap<String, (String, Duration)>,
 }
 
 pub type Shared = Rc<RefCell<App>>;
@@ -384,7 +386,7 @@ fn run_inner(p: Placement, opts: Options) -> Result<(), String> {
         p, trial: opts.trial, offline: opts.offline, trace: tr, tools, states: BTreeMap::new(), sessions: BTreeMap::new(),
         blocked: BTreeMap::new(), launcher_mark: false, selected: String::new(), engaged: false, detail: String::new(), incident: String::new(),
         last_sync: synced, newer: None, settings_open: false, closing: false, bar: bar.as_weak(), progress: None, progress_for: String::new(),
-        progress_hidden: false, password_ok: false, refused: BTreeSet::new(), last_place: None, manual_place: None,
+        progress_hidden: false, password_ok: false, refused: BTreeSet::new(), last_place: None, manual_place: None, waiting: BTreeMap::new(),
     }));
     {
         let mut a = app.borrow_mut();
@@ -598,8 +600,20 @@ fn start_tool(app: &Shared, tool: Tool) {
     let (p, tr) = { let a = app.borrow(); (a.p.clone(), a.trace.clone()) };
     let weak = app.borrow().bar.clone();
     let handle = AppHandle::new(app);
+    let weak2 = weak.clone();
+    let handle2 = handle.clone();
     std::thread::spawn(move || {
-        let result = tools::start(&p, &tr, &tool, START_TIMEOUT);
+        let id = tool.app_id.clone();
+        let mut on_progress = |w: &launcher::contract::Waiting| {
+            let (msg, limit, id) = (w.message.clone(), w.limit, id.clone());
+            let h = handle2.clone();
+            let _ = weak2.upgrade_in_event_loop(move |_| {
+                let Some(app) = h.get() else { return };
+                app.borrow_mut().waiting.insert(id, (msg, limit));
+                update_progress(&app);
+            });
+        };
+        let result = tools::start_with(&p, &tr, &tool, START_TIMEOUT, &mut on_progress);
         let _ = weak.upgrade_in_event_loop(move |_| {
             let Some(app) = handle.get() else { return };
             finish_start(&app, &tool, result);
@@ -610,6 +624,7 @@ fn start_tool(app: &Shared, tool: Tool) {
 fn finish_start(app: &Shared, tool: &Tool, result: launcher::Result<tools::Started>) {
     let app_id = tool.app_id.clone();
     close_progress(app, &app_id);
+    app.borrow_mut().waiting.remove(&app_id);
     match result {
         Ok(s) if s.ok => {
             app.borrow_mut().states.insert(app_id.clone(), ToolState::Running);
@@ -767,10 +782,13 @@ fn update_progress(app: &Shared) {
     let browser_step = tool.as_ref().map(|t| if t.contract == Contract::V1 { t.launch_mode == "browser" } else { t.ui_mode != "app" }).unwrap_or(true);
     let mut labels = vec![format!("{name}の起動ファイルを実行する"), format!("{name}の準備ができるのを待つ")];
     if browser_step { labels.push(format!("{name}の画面を開く")); }
-    let active = if secs < 1 { 0 } else { 1 };
+    let active = if secs < 1 && !a.waiting.contains_key(&id) { 0 } else { 1 };
     let steps: Vec<Step> = labels.iter().enumerate().map(|(i, l)| Step { label: l.clone().into(), state: (if i < active { "done" } else if i == active { "active" } else { "pending" }).into() }).collect();
     w.set_steps(model(steps));
-    w.set_elapsed(format!("{secs}秒 (最大{}秒まで待ちます)", START_TIMEOUT.as_secs()).into());
+    // 進み具合の知らせが届いていれば、その文と、延びた待つ上限を出す (実際の時間に合わせる)
+    let (note, limit) = a.waiting.get(&id).cloned().unwrap_or((String::new(), START_TIMEOUT));
+    w.set_note(note.into());
+    w.set_elapsed(format!("{secs}秒 (最大{}秒まで待ちます)", limit.as_secs()).into());
 }
 
 fn close_progress(app: &Shared, app_id: &str) {

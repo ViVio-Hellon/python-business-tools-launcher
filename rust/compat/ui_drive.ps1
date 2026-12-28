@@ -39,6 +39,26 @@ function Find-In($win, $name) {
   $c = New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $name)
   return $win.FindFirst($TS::Descendants, $c)
 }
+function Find-Edit($win, $name) {
+  $c = New-Object System.Windows.Automation.AndCondition(
+    (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $name)),
+    (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
+  return $win.FindFirst($TS::Descendants, $c)
+}
+function Type-Into($win, $name, $text) {
+  $e = $null; $end = (Get-Date).AddSeconds(10)
+  while (-not $e -and (Get-Date) -lt $end) { $e = Find-Edit $win $name; Start-Sleep -Milliseconds 300 }
+  if (-not $e) { throw "入力欄が見つかりません: $name" }
+  $r = $e.Current.BoundingRectangle
+  [Mouse]::Click([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+  Start-Sleep -Milliseconds 300
+  [System.Windows.Forms.SendKeys]::SendWait("^a{DEL}$text")
+  Start-Sleep -Milliseconds 500
+  $vp = $null
+  if ($e.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
+    if ($vp.Current.Value -ne $text) { $vp.SetValue($text) }
+  }
+}
 function Wait-In($win, $name, $seconds = 15) {
   $end = (Get-Date).AddSeconds($seconds)
   while ((Get-Date) -lt $end) { $e = Find-In $win $name; if ($e) { return $e }; Start-Sleep -Milliseconds 300 }
@@ -128,10 +148,7 @@ foreach ($k in $marks.Keys) {
 }
 $r.sections_ok = $seen -eq 5
 Press $set "この端末"
-$mode = Wait-In $set "このPCのモード"
-$mr = $mode.Current.BoundingRectangle
-[Mouse]::Click([int]($mr.X + $mr.Width / 2), [int]($mr.Y + $mr.Height / 2))
-[System.Windows.Forms.SendKeys]::SendWait("^a{DEL}TESTMODE")
+Type-Into $set "このPCのモード" "TESTMODE"
 Start-Sleep -Milliseconds 500
 Shot "settings_before_save"
 Press $set "保存"

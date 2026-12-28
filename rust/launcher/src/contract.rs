@@ -216,8 +216,39 @@ pub enum LaunchResult {
     Invalid(String),
 }
 
-/// 起動して、ready / error を待つ
+/// 起動を待つ時間。`progress` が届いたら、そこから `extend` 待つ (ただし起動から `max` まで)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Waits {
+    pub base: Duration,
+    pub extend: Duration,
+    pub max: Duration,
+}
+
+/// 準備に時間のかかるツール (Coil-tools は最大 150 秒) のため、progress が届くたびに 90 秒延ばす。全体は 300 秒まで
+pub const WAITS: Waits = Waits { base: Duration::from_secs(90), extend: Duration::from_secs(90), max: Duration::from_secs(300) };
+
+/// progress が届いたときの、新しい待つ上限 (起動からの時間): 届いたときから extend。ただし max まで、縮めない
+pub fn next_limit(elapsed: Duration, current: Duration, waits: Waits) -> Duration {
+    if waits.extend.is_zero() {
+        return current;
+    }
+    (elapsed + waits.extend).max(current).min(waits.max.max(current))
+}
+
+/// 待っている間の知らせ (起動中の窓に出す): progress の message と、いまの待つ上限 (起動からの秒)
+#[derive(Debug, Clone, PartialEq)]
+pub struct Waiting {
+    pub message: String,
+    pub limit: Duration,
+}
+
+/// 起動して、ready / error を待つ (progress では延ばさない。試験と互換のため)
 pub fn launch(spec: &Spec, timeout: Duration, stderr_log: Option<&Path>) -> std::io::Result<(LaunchResult, Launched)> {
+    launch_with(spec, Waits { base: timeout, extend: Duration::ZERO, max: timeout }, stderr_log, &mut |_| {})
+}
+
+/// 起動して、ready / error を待つ。progress が届くたびに `on_progress` を呼び、待つ上限を延ばす
+pub fn launch_with(spec: &Spec, waits: Waits, stderr_log: Option<&Path>, on_progress: &mut dyn FnMut(&Waiting)) -> std::io::Result<(LaunchResult, Launched)> {
     let args = spec.launch_args();
     let mut cmd = Command::new(&spec.program);
     cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -241,7 +272,7 @@ pub fn launch(spec: &Spec, timeout: Duration, stderr_log: Option<&Path>) -> std:
     let log_path = stderr_log.map(Path::to_path_buf);
     std::thread::spawn(move || drain(stderr, log_path));
     let mut launched = Launched { child, identity, rx };
-    let result = wait_ready(spec, &mut launched, timeout);
+    let result = wait_ready(spec, &mut launched, waits, on_progress);
     if result == LaunchResult::Timeout {
         stop_launched(&launched);
     }
@@ -269,8 +300,10 @@ fn drain(mut r: impl Read, log: Option<PathBuf>) {
     }
 }
 
-fn wait_ready(spec: &Spec, l: &mut Launched, timeout: Duration) -> LaunchResult {
+fn wait_ready(spec: &Spec, l: &mut Launched, waits: Waits, on_progress: &mut dyn FnMut(&Waiting)) -> LaunchResult {
     let began = Instant::now();
+    // 待つ上限 (起動からの時間)。progress が届くたびに、そこから extend 延ばす (max まで)
+    let mut timeout = waits.base.min(waits.max.max(waits.base));
     let root = l.child.id();
     let mut stdout_closed = false;
     let mut next_window_look = Instant::now();
@@ -303,7 +336,11 @@ fn wait_ready(spec: &Spec, l: &mut Launched, timeout: Duration) -> LaunchResult 
                     Err(e) => return LaunchResult::Invalid(e),
                 };
                 match notice.event.as_str() {
-                    "progress" => continue,
+                    "progress" => {
+                        timeout = next_limit(began.elapsed(), timeout, waits);
+                        on_progress(&Waiting { message: notice.message.clone(), limit: timeout });
+                        continue;
+                    }
                     "error" => return LaunchResult::Error { code: notice.code, message: notice.message },
                     "ready" => {
                         if let Err(e) = check_ready(&notice, spec) {
@@ -462,6 +499,24 @@ mod tests {
     fn spec(mode: Mode) -> Spec {
         Spec { app_id: "nlm.db-viewer".into(), program: "x.exe".into(), prefix: vec![], mode, envs: vec![],
                window_probe: std::sync::Arc::new(|_| false) }
+    }
+
+    #[test]
+    fn progress_で待つ上限を延ばす() {
+        let s = Duration::from_secs;
+        // 150 秒かかるツール: 10 秒ごとに progress → 上限はいつも 150 秒より先にある
+        let mut limit = WAITS.base;
+        for t in (10..=150).step_by(10) {
+            assert!(s(t) < limit, "{t} 秒で時間切れになる");
+            limit = next_limit(s(t), limit, WAITS);
+        }
+        assert_eq!(limit, s(240));
+        // 途中で progress が止まる: 最後の progress から 90 秒
+        assert_eq!(next_limit(s(30), WAITS.base, WAITS), s(120));
+        // 上限を超えない
+        assert_eq!(next_limit(s(280), s(290), WAITS), s(300));
+        // progress が無ければ 90 秒
+        assert_eq!(WAITS.base, s(90));
     }
 
     #[test]

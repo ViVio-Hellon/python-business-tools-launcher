@@ -41,6 +41,11 @@ pub struct Stopped {
 }
 
 pub fn start(p: &Placement, t: &Trace, tool: &Tool, timeout: Duration) -> Result<Started> {
+    start_with(p, t, tool, timeout, &mut |_| {})
+}
+
+/// `start` と同じ。契約 v1 は progress で待つ上限を延ばし (contract::WAITS)、`on_progress` で知らせる
+pub fn start_with(p: &Placement, t: &Trace, tool: &Tool, timeout: Duration, on_progress: &mut dyn FnMut(&contract::Waiting)) -> Result<Started> {
     if tool.contract == Contract::Legacy {
         let o = legacy::start(p, t, tool, timeout)?;
         return Ok(Started { ok: o.ok, adopted: o.adopted, pid: o.pid, url: o.url, message: o.message, still_running: 0 });
@@ -49,7 +54,8 @@ pub fn start(p: &Placement, t: &Trace, tool: &Tool, timeout: Duration) -> Result
     t.event(&Event { kind: "起動開始".into(), tool_name: tool.display_name.clone(), app_id: tool.app_id.clone(),
                      detail: format!("{} ({}・契約 v1)", spec.program.display(), spec.mode.as_str()), ..Default::default() });
     let log = legacy::tool_output_log(p, &tool.app_id);
-    let (result, launched) = contract::launch(&spec, timeout, Some(&log))?;
+    let waits = contract::Waits { base: timeout, ..contract::WAITS };
+    let (result, launched) = contract::launch_with(&spec, waits, Some(&log), on_progress)?;
     let out = match result {
         LaunchResult::Ready { pid, url, version, reused, confirmed } => {
             let id = Identity::of(pid);
@@ -87,7 +93,7 @@ pub fn start(p: &Placement, t: &Trace, tool: &Tool, timeout: Duration) -> Result
             let msg = match other {
                 LaunchResult::Error { code, message } => format!("{message} ({code})"),
                 LaunchResult::Exited(code) => format!("ready の前に終わった (終了コード {})", code.map(|c| c.to_string()).unwrap_or("?".into())),
-                LaunchResult::Timeout => format!("{} 秒待っても ready が来ない", timeout.as_secs()),
+                LaunchResult::Timeout => "待つ時間を過ぎても準備ができた知らせ (ready) が来ない (進み具合の知らせが途切れたか、上限の 300 秒を超えた)".to_string(),
                 LaunchResult::Invalid(why) => {
                     // 形の合わない ready で開かない。起動したプロセスは残さない
                     contract::stop_launched(&launched);
