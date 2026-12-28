@@ -22,16 +22,34 @@ $p = Start-Process -FilePath $Exe -ArgumentList @("--trial", "--local", "`"$loca
 $A = [System.Windows.Automation.AutomationElement]
 $TS = [System.Windows.Automation.TreeScope]
 function Find-Button($name) {
+  $c = New-Object System.Windows.Automation.AndCondition(
+    (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $name)),
+    (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
   foreach ($w in $A::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
-    $e = $w.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $name)))
+    $e = $w.FindFirst($TS::Descendants, $c)
     if ($e) { return $e }
   }
   return $null
 }
+function Press-Element($e) {
+  $ip = $null
+  if ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$ip)) { $ip.Invoke(); return }
+  $r = $e.Current.BoundingRectangle
+  [Mouse]::Click([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+}
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class Mouse {
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, IntPtr e);
+  public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(80); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+}
+"@
 $btn = $null; $end = (Get-Date).AddSeconds(20)
 while (-not $btn -and (Get-Date) -lt $end) { $btn = Find-Button "はい(Y)"; if (-not $btn) { $btn = Find-Button "はい" }; if (-not $btn) { $btn = Find-Button "Yes" }; Start-Sleep -Milliseconds 400 }
 $asked = $null -ne $btn
-if ($btn) { $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+if ($btn) { Press-Element $btn }
 $end = (Get-Date).AddSeconds(15)
 while (-not $dummy.HasExited -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 400 }
 $closed = $dummy.HasExited
@@ -43,7 +61,7 @@ Write-Output ("dummy pid " + $dummy.Id + " exited " + $dummy.HasExited)
 Get-Process -Id $dummy.Id -ErrorAction SilentlyContinue | Format-List Id, ProcessName, Path, StartTime
 $quit = $null; $end = (Get-Date).AddSeconds(20)
 while (-not $quit -and (Get-Date) -lt $end) { $quit = Find-Button "終了"; Start-Sleep -Milliseconds 400 }
-if ($quit) { $quit.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+if ($quit) { Press-Element $quit }
 $end = (Get-Date).AddSeconds(15)
 while (-not (Test-Path $marker) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 400 }
 $restarted = Test-Path $marker
