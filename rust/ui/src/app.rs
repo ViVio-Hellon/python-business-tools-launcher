@@ -128,18 +128,10 @@ pub fn fatal(message: &str) {
     }
 }
 
-/// 確かめの窓を出して、押したボタンの番号を返す (イベントループを始める前に使う)
+/// 確かめの窓 (Windows の標準の窓。画面のイベントループを始める前に使う)。
+/// buttons が2つなら「いいえ」「はい」として、はい = 1 / いいえ = 0 を返す。1つなら OK = 0
 pub fn ask_blocking(text: &str, buttons: &[&str]) -> i32 {
-    let Ok(w) = MessageWindow::new() else { return -1 };
-    w.set_heading(NAME.into());
-    w.set_message(text.into());
-    w.set_buttons(model(buttons.iter().map(|b| SharedString::from(*b)).collect()));
-    let answer = Rc::new(std::cell::Cell::new(-1));
-    let a2 = answer.clone();
-    let weak = w.as_weak();
-    w.on_answered(move |i| { a2.set(i); if let Some(w) = weak.upgrade() { let _ = w.hide(); } });
-    let _ = w.run();
-    answer.get()
+    native::message_box(NAME, text, buttons.len() >= 2)
 }
 
 /// いまのランチャー (Python 版) のフォルダーか (Start.vbs と launcher.py がある)

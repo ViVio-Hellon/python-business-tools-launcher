@@ -213,3 +213,20 @@ pub fn shortcut_target(lnk: &std::path::Path) -> Option<PathBuf> {
         None
     }
 }
+
+/// Windows の標準の確かめの窓。yes_no なら「はい」で 1、「いいえ」で 0。そうでなければ OK で 0
+pub fn message_box(title: &str, text: &str, yes_no: bool) -> i32 {
+    #[cfg(windows)]
+    unsafe {
+        use windows::core::HSTRING;
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONQUESTION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO};
+        let style = if yes_no { MB_YESNO | MB_ICONQUESTION } else { MB_OK } | MB_TOPMOST | MB_SETFOREGROUND;
+        let r = MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(title), style);
+        return if yes_no { if r == IDYES { 1 } else { 0 } } else { 0 };
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (title, text, yes_no);
+        0
+    }
+}

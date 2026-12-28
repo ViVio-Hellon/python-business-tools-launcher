@@ -29,10 +29,11 @@ function Find-Button($name) {
   return $null
 }
 $btn = $null; $end = (Get-Date).AddSeconds(20)
-while (-not $btn -and (Get-Date) -lt $end) { $btn = Find-Button "閉じて始める"; Start-Sleep -Milliseconds 400 }
+while (-not $btn -and (Get-Date) -lt $end) { $btn = Find-Button "はい(Y)"; if (-not $btn) { $btn = Find-Button "はい" }; Start-Sleep -Milliseconds 400 }
 $asked = $null -ne $btn
 if ($btn) { $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
-Start-Sleep -Seconds 5
+$end = (Get-Date).AddSeconds(15)
+while (-not $dummy.HasExited -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 400 }
 $closed = $dummy.HasExited
 foreach ($w in $A::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
   $texts = @($w.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join " | "
