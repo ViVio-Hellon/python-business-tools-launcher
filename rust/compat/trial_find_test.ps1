@@ -29,7 +29,7 @@ function Find-Button($name) {
   return $null
 }
 $btn = $null; $end = (Get-Date).AddSeconds(20)
-while (-not $btn -and (Get-Date) -lt $end) { $btn = Find-Button "はい(Y)"; if (-not $btn) { $btn = Find-Button "はい" }; Start-Sleep -Milliseconds 400 }
+while (-not $btn -and (Get-Date) -lt $end) { $btn = Find-Button "はい(Y)"; if (-not $btn) { $btn = Find-Button "はい" }; if (-not $btn) { $btn = Find-Button "Yes" }; Start-Sleep -Milliseconds 400 }
 $asked = $null -ne $btn
 if ($btn) { $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
 $end = (Get-Date).AddSeconds(15)
