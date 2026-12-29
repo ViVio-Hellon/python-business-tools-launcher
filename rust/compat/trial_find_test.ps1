@@ -76,6 +76,9 @@ $end = (Get-Date).AddSeconds(15)
 while (-not (Test-Path $marker) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 400 }
 $restarted = Test-Path $marker
 Write-Output ("quit button found: " + ($null -ne $quit))
+Write-Output ("readme: " + [IO.File]::ReadAllText("$root\trial\README_試し.txt", [Text.Encoding]::UTF8))
+Write-Output ("home2: " + $home2 + " vbs " + (Test-Path "$home2\Start.vbs"))
+Get-Content "$home2\Start.vbs"
 foreach ($w in $A::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) { Write-Output ("after: " + $w.Current.Name) }
 Get-ChildItem "$root\trial" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 30 | ForEach-Object { Write-Output ("file: " + $_.FullName) }
 Get-ChildItem "$root\trial\local\logs" -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Encoding UTF8 }
