@@ -48,7 +48,8 @@ public static class Mouse {
 "@
 $btn = $null; $end = (Get-Date).AddSeconds(20)
 while (-not $btn -and (Get-Date) -lt $end) { $btn = Find-Button "はい(Y)"; if (-not $btn) { $btn = Find-Button "はい" }; if (-not $btn) { $btn = Find-Button "Yes" }; Start-Sleep -Milliseconds 400 }
-$asked = $null -ne $btn
+$asked = $false
+foreach ($w in $A::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) { $tx = @($w.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join " "; if ($tx -like "*閉じてよいですか*") { $asked = $true } }
 Write-Output ("yes button found: " + ($null -ne $btn))
 if ($btn) { try { Press-Element $btn } catch { Write-Output ("press failed: " + $_) } }
 Start-Sleep -Seconds 2
@@ -74,6 +75,10 @@ if ($quit) { Press-Element $quit }
 $end = (Get-Date).AddSeconds(15)
 while (-not (Test-Path $marker) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 400 }
 $restarted = Test-Path $marker
+Write-Output ("quit button found: " + ($null -ne $quit))
+foreach ($w in $A::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) { Write-Output ("after: " + $w.Current.Name) }
+Get-ChildItem "$root\trial" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 30 | ForEach-Object { Write-Output ("file: " + $_.FullName) }
+Get-ChildItem "$root\trial\local\logs" -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Encoding UTF8 }
 $copied = Test-Path "$root\trial\README_試し.txt"
 $foundHome = (Get-Content "$root\trial\README_試し.txt" -Encoding UTF8 -Raw) -like "*launcher folder*"
 Write-Output "asked to close the current launcher: $asked"
