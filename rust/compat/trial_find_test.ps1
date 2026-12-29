@@ -49,7 +49,16 @@ public static class Mouse {
 $btn = $null; $end = (Get-Date).AddSeconds(20)
 while (-not $btn -and (Get-Date) -lt $end) { $btn = Find-Button "はい(Y)"; if (-not $btn) { $btn = Find-Button "はい" }; if (-not $btn) { $btn = Find-Button "Yes" }; Start-Sleep -Milliseconds 400 }
 $asked = $null -ne $btn
-if ($btn) { Press-Element $btn }
+Write-Output ("yes button found: " + ($null -ne $btn))
+if ($btn) { try { Press-Element $btn } catch { Write-Output ("press failed: " + $_) } }
+Start-Sleep -Seconds 2
+if (-not $dummy.HasExited) {
+  # 確かめの窓を前に出して Enter (既定のボタンは「はい」)
+  Add-Type -AssemblyName System.Windows.Forms
+  foreach ($w in $A::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+    if ($w.Current.Name -eq "業務ツール統合ランチャー") { try { $w.SetFocus() } catch {}; Start-Sleep -Milliseconds 300; [System.Windows.Forms.SendKeys]::SendWait("{ENTER}"); Write-Output "sent Enter" }
+  }
+}
 $end = (Get-Date).AddSeconds(15)
 while (-not $dummy.HasExited -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 400 }
 $closed = $dummy.HasExited
