@@ -136,7 +136,9 @@ pub fn ask_blocking(text: &str, buttons: &[&str]) -> i32 {
 
 /// いまのランチャー (Python 版) のフォルダーか (Start.vbs と launcher.py がある)
 fn is_launcher_home(dir: &Path) -> bool {
-    dir.join("Start.vbs").is_file() && dir.join("launcher.py").is_file()
+    // 空や相対の道は使わない (いまいるフォルダーを、いまのランチャーと取り違えない)
+    (dir.is_absolute() || launcher::looks_absolute(&dir.to_string_lossy()))
+        && dir.join("Start.vbs").is_file() && dir.join("launcher.py").is_file()
 }
 
 /// いまのランチャーの場所を、この PC の手がかりから見つける (書き換えの手間をなくす)。
