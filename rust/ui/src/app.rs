@@ -235,7 +235,7 @@ pub fn switch_this_pc(opts: &Options, back: bool) -> Result<String, String> {
         let db = p.settings_db();
         let backup = if db.is_file() {
             let to = p.backup_dir().join(format!("launcher_入れ替え前_{}.db", launcher::now_text().replace(['-', ':', ' ', '/'], "")));
-            launcher::settings::vacuum_into(&db, &to).map_err(|e| format!("設定DB の写しを取れませんでした: {e}"))?;
+            launcher::settings::backup_copy(&db, &to).map_err(|e| format!("設定DB の写しを取れませんでした: {e}"))?;
             Some(to)
         } else { None };
         deploy::set_local_current(&p, Some(&version))?;

@@ -118,6 +118,7 @@ $bat = Join-Path $share "app\この PC を新しいランチャーにする.bat"
 $sw = Start-Process cmd.exe -ArgumentList @("/c", "`"`"$bat`" --quiet`"") -PassThru
 $r.C1_asked_to_close_python = Answer-Yes 30
 $sw.WaitForExit(60000) | Out-Null
+Write-Output ("switch error: " + (Get-Content (Join-Path $local "logs\switch_error.txt") -Raw -Encoding UTF8 -ErrorAction SilentlyContinue))
 $p = Wait-Launcher "2.0.3" 40
 $r.C2_this_pc_runs_new = ($null -ne $p) -and @(Pythons).Count -eq 0
 $r.C3_settings_db_backed_up = @(Get-ChildItem (Join-Path $local "backup") -Filter "launcher_入れ替え前_*.db" -ErrorAction SilentlyContinue).Count -gt 0

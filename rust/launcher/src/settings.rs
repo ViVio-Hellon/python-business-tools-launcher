@@ -526,6 +526,18 @@ pub fn vacuum_into(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// この PC の設定DB の写しを取る (段階D の入れ替えの前)。ふつうに開くので、閉じたばかりのランチャーの
+/// 書きかけ (WAL) も取り込んでから写す。もとの中身は変えない
+pub fn backup_copy(from: &Path, to: &Path) -> Result<()> {
+    if let Some(d) = to.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let c = Connection::open(from)?;
+    c.busy_timeout(std::time::Duration::from_secs(10))?;
+    c.execute("VACUUM INTO ?1", [to.to_string_lossy()])?;
+    Ok(())
+}
+
 pub fn configured_start_command(item: &DistItem, home: &Path) -> String {
     let resolved = resolve_config_path(item.start_command.as_deref().unwrap_or(""), home);
     if resolved.is_empty() {

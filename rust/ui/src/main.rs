@@ -28,7 +28,14 @@ fn main() {
         let quiet = flag("--quiet");
         match launcher_ui::app::switch_this_pc(&opts, flag("--switch-back")) {
             Ok(m) => { if !quiet { launcher_ui::native::message_box(launcher_ui::app::NAME, &m, false); } }
-            Err(m) => { if !quiet { launcher_ui::native::message_box(launcher_ui::app::NAME, &m, false); } std::process::exit(1); }
+            Err(m) => {
+                // 知らせを出さないとき (試験) も、理由をファイルに残す
+                let local = opts.local.clone().unwrap_or_else(launcher::placement::default_local_root);
+                let _ = std::fs::create_dir_all(local.join("logs"));
+                let _ = std::fs::write(local.join("logs").join("switch_error.txt"), &m);
+                if !quiet { launcher_ui::native::message_box(launcher_ui::app::NAME, &m, false); }
+                std::process::exit(1);
+            }
         }
         return;
     }
