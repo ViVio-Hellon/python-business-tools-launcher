@@ -136,6 +136,8 @@ $back = Join-Path $share "app\この PC を元のランチャーに戻す.bat"
 $sw = Start-Process cmd.exe -ArgumentList @("/c", "`"`"$back`" --quiet`"") -PassThru
 $r.C7_asked_to_close_new = Answer-Yes 30
 $sw.WaitForExit(60000) | Out-Null
+Write-Output ("back error: " + (Get-Content (Join-Path $local "logs\switch_error.txt") -Raw -Encoding UTF8 -ErrorAction SilentlyContinue))
+foreach ($q in Launchers) { Write-Output ("still: " + $q.ProcessId + " " + $q.CommandLine) }
 $end = (Get-Date).AddSeconds(40); while (@(Pythons).Count -eq 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }
 $r.C8_back_to_python = (@(Pythons).Count -gt 0) -and (@(Launchers).Count -eq 0)
 $r.C9_shortcut_restored = ((Link-Target $lnk) -eq (Join-Path $share "Start.vbs"))
