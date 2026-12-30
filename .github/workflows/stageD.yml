@@ -1,0 +1,65 @@
+name: stageD
+
+# Stage D kit: one zip with everything to place on the share and to switch one PC (made and checked here),
+# then extract it and run the real bat files: place -> switch -> back, on a folder name with Japanese and spaces
+# and on a \\localhost\ UNC share, including the failure cases. Test folders only.
+on:
+  push:
+    branches: [claude/web-app-foundation-spec-mtk7zk]
+    paths:
+      - "rust/**"
+      - "docs/段階D_手順.md"
+      - ".github/workflows/stageD.yml"
+  workflow_dispatch:
+
+jobs:
+  kit:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Rust toolchain
+        run: rustup show
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            rust/target
+          key: stageD-${{ hashFiles('rust/Cargo.lock') }}
+      - name: Build
+        working-directory: rust
+        run: |
+          cargo build --release -p launcher-ui --bin launcher
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          cargo build --release -p launcher --bin launcher-waiter --bin launcher-cli
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+      - name: Make the kit (fails if any file is missing)
+        shell: pwsh
+        run: |
+          $kit = "kit"
+          New-Item -ItemType Directory -Force $kit | Out-Null
+          Copy-Item rust/target/release/launcher.exe, rust/target/release/launcher-waiter.exe, rust/target/release/launcher-cli.exe $kit
+          Copy-Item rust/deploy/Start.vbs $kit
+          Copy-Item rust/deploy/stageD/*.bat $kit
+          Copy-Item "docs/段階D_手順.md" "$kit/手順.md"
+          $need = @("共有に置く.bat", "launcher.exe", "launcher-waiter.exe", "launcher-cli.exe", "Start.vbs", "この PC を新しいランチャーにする.bat", "この PC を元のランチャーに戻す.bat", "手順.md")
+          $missing = @($need | Where-Object { -not (Test-Path (Join-Path $kit $_)) })
+          if ($missing.Count -gt 0) { throw ("missing in kit: " + ($missing -join ", ")) }
+          Get-ChildItem $kit | ForEach-Object { Write-Output ("{0}  {1}" -f $_.Name, $_.Length) }
+          Compress-Archive -Path "$kit/*" -DestinationPath "$env:RUNNER_TEMP/stageD_kit.zip" -Force
+      - name: Extract the zip and run the bat files (place, switch, back, failures; local and UNC)
+        timeout-minutes: 25
+        shell: powershell
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File rust\compat\stageD_e2e.ps1 -Repo (Get-Location).Path -Zip "$env:RUNNER_TEMP\stageD_kit.zip" -Work "$env:RUNNER_TEMP\stageD" -Out "$env:RUNNER_TEMP\stageD.json"
+          if ($LASTEXITCODE -ne 0) { throw "stage D e2e failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stageD-kit
+          path: kit/
+          if-no-files-found: error

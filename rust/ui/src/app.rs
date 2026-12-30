@@ -217,67 +217,206 @@ pub fn close_running_launcher(lock: &Path, question: &str) -> Result<(), String>
     Ok(())
 }
 
+/// 試験のときだけ: 途中で失敗させる (守りの試験。BTL_TEST_FAIL=<場所>)。ふだんは何もしない
+fn test_fail(point: &str) -> Result<(), String> {
+    if std::env::var("BTL_TEST_FAIL").map(|v| v == point).unwrap_or(false) {
+        return Err(format!("(試験) {point} で止めました"));
+    }
+    Ok(())
+}
+
 /// 段階D: この PC だけ新しいランチャーに入れ替える / 戻す。どちらも bat のダブルクリックだけで済むようにする。
-/// * 入れ替え: いまのランチャーを閉じる (聞いてから) → 設定DB の写しを取る → この PC だけの版 (current_local.txt) を書く →
-///   この PC の Start.vbs へのショートカットを app\Start.vbs へ向け直す (元の行き先は覚えておく) → 新しいランチャーを起動
-/// * 戻し: 新しいランチャーを閉じる → ショートカットを元に戻す → current_local.txt を消す → いまの (Python 版) ランチャーを起動
+/// * 入れ替え: 先に全部を確かめる (pilot.txt・版のフォルダー・共有につながるか) → いまのランチャーを閉じる (聞いてから) →
+///   設定DB の写し (取れなければ入れ替えない) → この PC だけの版 (current_local.txt) → ショートカットを app\Start.vbs へ →
+///   戻すための bat を この PC の中にも置く → 新しいランチャーを起動。途中で失敗したら、変えたものを元に戻す
+/// * 戻し: 新しいランチャーを閉じる → ショートカットを元に戻す → current_local.txt を消す → いまの (Python 版) ランチャーを起動。
+///   共有につながらないときも、戻す設定 (ショートカット・current_local.txt) だけは行う
 /// 共有の Start.vbs・current.txt・マスタは変えない (ほかの PC はいまのまま)
 pub fn switch_this_pc(opts: &Options, back: bool) -> Result<String, String> {
-    // bat は "<app>\.." を渡すので、道を整える (ショートカットの行き先と比べるため)
-    let home = opts.home.clone().map(|h| launcher::normalize_lexically(&h)).filter(|h| h.join("Start.vbs").is_file()).ok_or("ランチャーのフォルダーが分かりません (bat から起動してください)")?;
+    let raw_home = opts.home.clone().map(|h| launcher::normalize_lexically(&h)).ok_or("ランチャーのフォルダーが分かりません (bat から起動してください)")?;
+    let reachable = raw_home.join("Start.vbs").is_file();
     let local = opts.local.clone().unwrap_or_else(launcher::placement::default_local_root);
-    let p = Placement::new(home.clone(), local.clone());
+    let p = Placement::new(raw_home.clone(), local.clone());
     let lock = p.lock_file();
     let record = p.local_app_dir().join("switch_shortcuts.json");
-    let new_vbs = home.join("app").join("Start.vbs");
-    let old_vbs = home.join("Start.vbs");
-    if !back {
-        let version = std::fs::read_to_string(home.join("app").join("pilot.txt")).ok().map(|s| s.trim_start_matches('\u{feff}').trim().to_string())
-            .filter(|v| deploy::valid_version_name(v)).ok_or("app\\pilot.txt に、入れ替える版の名前を書いてください")?;
-        if !new_vbs.is_file() { return Err(format!("{} がありません", new_vbs.display())); }
-        close_running_launcher(&lock, "いまのランチャーが動いています。\nこの PC を新しいランチャーに入れ替えるため、閉じてよいですか?\n(ツールは止めません)")?;
-        // 設定DB の写し (入れ替えの前に、いつも取る)
-        let _ = p.ensure_local_dirs();
-        let db = p.settings_db();
-        let backup = if db.is_file() {
-            let to = p.backup_dir().join(format!("launcher_入れ替え前_{}.db", launcher::now_text().replace(['-', ':', ' ', '/'], "")));
-            launcher::settings::backup_copy(&db, &to).map_err(|e| format!("設定DB の写しを取れませんでした: {e}"))?;
-            Some(to)
-        } else { None };
+    let new_vbs = raw_home.join("app").join("Start.vbs");
+    let old_vbs = raw_home.join("Start.vbs");
+    if back {
+        return switch_back(&p, &lock, &record, &old_vbs, reachable);
+    }
+    // --- 先に全部を確かめる (ここで止まるときは、何も変えていない) ---
+    if !reachable {
+        return Err(format!("共有のランチャーのフォルダーにつながりません。\n{}\n何も変えていません。共有につながってから、もう一度ためしてください。", raw_home.display()));
+    }
+    let version = std::fs::read_to_string(raw_home.join("app").join("pilot.txt")).ok().map(|s| s.trim_start_matches('\u{feff}').trim().to_string())
+        .filter(|v| !v.is_empty()).ok_or("app\\pilot.txt がありません。先に「共有に置く.bat」を実行してください。\n何も変えていません。")?;
+    if !deploy::valid_version_name(&version) {
+        return Err(format!("app\\pilot.txt の版の名前が正しくありません ({version})。\n何も変えていません。"));
+    }
+    let ver_dir = raw_home.join("app").join(&version);
+    if deploy::sizes_match(&ver_dir).is_err() {
+        return Err(format!("版のフォルダーがありません (またはそろっていません): {}\n先に「共有に置く.bat」を実行してください。\n何も変えていません。", ver_dir.display()));
+    }
+    if !new_vbs.is_file() {
+        return Err(format!("{} がありません。先に「共有に置く.bat」を実行してください。\n何も変えていません。", new_vbs.display()));
+    }
+    // 設定DB の写しが取れるか (取れなければ入れ替えない)。いまのランチャーを閉じる前に、まず写しを試す
+    let _ = p.ensure_local_dirs();
+    let db = p.settings_db();
+    let backup_to = p.backup_dir().join(format!("launcher_入れ替え前_{}.db", launcher::now_text().replace(['-', ':', ' ', '/'], "")));
+    if db.is_file() {
+        launcher::settings::backup_copy(&db, &backup_to).and_then(|_| { test_fail("backup").map_err(launcher::Error::Invalid) })
+            .map_err(|e| { let _ = std::fs::remove_file(&backup_to); format!("設定DB の写しを取れませんでした ({e})。\n入れ替えをやめました。何も変えていません。") })?;
+    }
+    let python_was_running = guard::real_launcher_running(&lock).is_some();
+    close_running_launcher(&lock, "いまのランチャーが動いています。\nこの PC を新しいランチャーに入れ替えるため、閉じてよいですか?\n(ツールは止めません)")?;
+    // 閉じている間に変わったかもしれないので、もう一度写す (いまのランチャーが閉じてから)
+    if db.is_file() {
+        let _ = launcher::settings::backup_copy(&db, &backup_to);
+    }
+    // --- ここから変える。失敗したら、変えたものを元に戻す ---
+    let mut changed: Vec<(String, String)> = Vec::new();
+    let result = (|| -> Result<(), String> {
         deploy::set_local_current(&p, Some(&version))?;
-        // ショートカットを向け直す (元の行き先を覚える)
-        let mut changed: Vec<(String, String)> = std::fs::read_to_string(&record).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         for lnk in shortcut_candidates() {
             if let Some(t) = native::shortcut_target(&lnk) {
-                if fleet::normalize(&t.to_string_lossy()) == fleet::normalize(&old_vbs.to_string_lossy()) && native::set_shortcut_target(&lnk, &new_vbs) {
+                if fleet::normalize(&t.to_string_lossy()) == fleet::normalize(&old_vbs.to_string_lossy()) {
+                    if !native::set_shortcut_target(&lnk, &new_vbs) { return Err(format!("ショートカットを書き換えられませんでした: {}", lnk.display())); }
                     changed.push((lnk.display().to_string(), t.display().to_string()));
                 }
             }
         }
-        // デスクトップにショートカットが無ければ作る
         let desk = PathBuf::from(launcher::desktop_dir()).join(format!("{NAME}.lnk"));
-        if !changed.iter().any(|(l, _)| PathBuf::from(l) == desk) && !desk.exists() && native::set_shortcut_target(&desk, &new_vbs) {
-            changed.push((desk.display().to_string(), String::new()));
+        if !changed.iter().any(|(l, _)| PathBuf::from(l) == desk) && !desk.exists() {
+            if native::set_shortcut_target(&desk, &new_vbs) { changed.push((desk.display().to_string(), String::new())); }
         }
-        let _ = std::fs::create_dir_all(p.local_app_dir());
-        let _ = std::fs::write(&record, serde_json::to_string_pretty(&changed).unwrap());
-        start_vbs(&new_vbs);
-        Ok(format!("この PC を新しいランチャー ({version}) に入れ替えました。\n設定DB の写し: {}\nショートカット: {} 件を向け直しました。\n戻すときは「この PC を元のランチャーに戻す.bat」をダブルクリックしてください。",
-            backup.map(|b| b.display().to_string()).unwrap_or("(設定DB はまだありません)".into()), changed.len()))
-    } else {
-        close_running_launcher(&lock, "新しいランチャーが動いています。\n元のランチャーに戻すため、閉じてよいですか?\n(ツールは止めません)")?;
-        let changed: Vec<(String, String)> = std::fs::read_to_string(&record).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        let mut restored = 0;
+        test_fail("shortcuts")?;
+        // 共有につながらないときも戻せるように、戻すための exe と bat を この PC の中に置く
+        let keep = p.local_app_dir().join("戻す");
+        std::fs::create_dir_all(&keep).map_err(|e| e.to_string())?;
+        std::fs::copy(ver_dir.join(deploy::EXE), keep.join(deploy::EXE)).map_err(|e| format!("戻すための exe を置けませんでした: {e}"))?;
+        let bat = format!("@echo off\r\nrem この PC を、いまのランチャー (Python 版) に戻します (共有につながらないときも、戻す設定だけはできます)\r\nstart \"\" /wait \"%~dp0{}\" --switch-back --home \"{}\" %*\r\n", deploy::EXE, raw_home.display());
+        let (enc, _, _) = encoding_cp932(&bat);
+        std::fs::write(keep.join("この PC を元のランチャーに戻す.bat"), enc).map_err(|e| e.to_string())?;
+        std::fs::write(&record, serde_json::to_string_pretty(&changed).unwrap()).map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    if let Err(e) = result {
+        // 元に戻す
         for (lnk, target) in &changed {
             let l = PathBuf::from(lnk);
-            if target.is_empty() { if std::fs::remove_file(&l).is_ok() { restored += 1; } }
-            else if native::set_shortcut_target(&l, Path::new(target)) { restored += 1; }
+            if target.is_empty() { let _ = std::fs::remove_file(&l); } else { native::set_shortcut_target(&l, Path::new(target)); }
         }
+        let _ = deploy::set_local_current(&p, None);
         let _ = std::fs::remove_file(&record);
-        deploy::set_local_current(&p, None)?;
-        start_vbs(&old_vbs);
-        Ok(format!("この PC を元のランチャーに戻しました。\nショートカット: {restored} 件を元に戻しました。"))
+        if python_was_running { start_vbs(&old_vbs); }
+        return Err(format!("入れ替えの途中で止まりました ({e})。\n変えたもの (ショートカット・この PC だけの版) は元に戻しました。"));
     }
+    start_vbs(&new_vbs);
+    Ok(format!("この PC を新しいランチャー ({version}) に入れ替えました。\n設定DB の写し: {}\nショートカット: {} 件を向け直しました。\n戻すときは「この PC を元のランチャーに戻す.bat」をダブルクリックしてください。\n(共有につながらないときは、{} にある同じ名前の bat で戻せます)",
+        if db.is_file() { backup_to.display().to_string() } else { "(設定DB はまだありません)".into() }, changed.len(), p.local_app_dir().join("戻す").display()))
+}
+
+fn switch_back(p: &Placement, lock: &Path, record: &Path, old_vbs: &Path, reachable: bool) -> Result<String, String> {
+    close_running_launcher(lock, "新しいランチャーが動いています。\n元のランチャーに戻すため、閉じてよいですか?\n(ツールは止めません)")?;
+    let changed: Vec<(String, String)> = std::fs::read_to_string(record).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let mut restored = 0;
+    for (lnk, target) in &changed {
+        let l = PathBuf::from(lnk);
+        if target.is_empty() { if std::fs::remove_file(&l).is_ok() { restored += 1; } }
+        else if native::set_shortcut_target(&l, Path::new(target)) { restored += 1; }
+    }
+    let _ = std::fs::remove_file(record);
+    deploy::set_local_current(p, None)?;
+    if reachable {
+        start_vbs(old_vbs);
+        Ok(format!("この PC を元のランチャーに戻しました。\nショートカット: {restored} 件を元に戻しました。"))
+    } else {
+        Ok(format!("共有のランチャーのフォルダーにつながらないため、元のランチャーは起動していません。\n戻す設定 (ショートカット {restored} 件・この PC だけの版) は済ませました。共有につながったら、いつもどおり起動してください。"))
+    }
+}
+
+/// bat に書く文字 (日本語の Windows の cmd は CP932 で読む)
+fn encoding_cp932(text: &str) -> (Vec<u8>, (), ()) {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::Globalization::{WideCharToMultiByte, CP_ACP};
+        let w: Vec<u16> = text.encode_utf16().collect();
+        let n = WideCharToMultiByte(CP_ACP, 0, &w, None, None, None);
+        if n > 0 {
+            let mut out = vec![0u8; n as usize];
+            WideCharToMultiByte(CP_ACP, 0, &w, Some(&mut out), None, None);
+            return (out, (), ());
+        }
+    }
+    (text.as_bytes().to_vec(), (), ())
+}
+
+/// 段階D の「0. 共有フォルダーに置く」: zip を展開した所 (`from`) から、共有のランチャーのフォルダーの app\ へ置く。
+/// 置き場所は自動で見つけ (見つからないときだけ選ぶ窓)、「ここに置いてよいですか?」と聞いてから置く。
+/// 足すのは app\ の中だけ (版のフォルダー・manifest.txt・pilot.txt・Start.vbs・2つの bat)。いまの Start.vbs・マスタ・設定DB は変えない。
+/// app\current.txt は作らない。途中で失敗したら、この回に足したものを片付ける。もう一度実行しても壊れない
+pub fn place_on_share(opts: &Options, from: &Path) -> Result<String, String> {
+    let need = [deploy::EXE, "launcher-waiter.exe", "Start.vbs", "この PC を新しいランチャーにする.bat", "この PC を元のランチャーに戻す.bat"];
+    let missing: Vec<&str> = need.iter().filter(|n| !from.join(n).is_file()).cloned().collect();
+    if !missing.is_empty() {
+        return Err(format!("zip の中のファイルが足りません: {}\nzip をもう一度、全部展開してください。", missing.join("、")));
+    }
+    let local = opts.local.clone().unwrap_or_else(launcher::placement::default_local_root);
+    let mut home = opts.home.clone().map(|h| launcher::normalize_lexically(&h)).filter(|h| is_launcher_home(h)).or_else(|| find_python_home(&local));
+    if home.is_none() {
+        ask_blocking("いまのランチャーの場所が見つかりませんでした。\n次の窓で、いまのランチャーのフォルダー (Start.vbs のある共有フォルダー) を選んでください。", &["フォルダーを選ぶ"]);
+        home = native::pick_folder(None, "いまのランチャーのフォルダー (Start.vbs のある所) を選ぶ").filter(|h| is_launcher_home(h));
+    }
+    let home = home.ok_or("いまのランチャーのフォルダー (Start.vbs と launcher.py のある所) が選ばれなかったので、何も置いていません。")?;
+    if ask_blocking(&format!("次の場所に、新しいランチャーを置きます。\n\n{}\\app\\\n\n足すのは app の中だけです (いまの Start.vbs・マスタ・設定DB は変えません)。\nここに置いてよいですか?", home.display()), &["いいえ", "はい"]) != 1 {
+        return Err("置くのをやめました。何も置いていません。".into());
+    }
+    let app = home.join("app");
+    let version = VERSION.to_string();
+    let mut added: Vec<PathBuf> = Vec::new();
+    let r = (|| -> Result<(), String> {
+        if !app.exists() {
+            std::fs::create_dir_all(&app).map_err(|e| format!("{} を作れません: {e}", app.display()))?;
+            added.push(app.clone());
+        }
+        let target = app.join(&version);
+        if deploy::sizes_match(&target).is_err() {
+            if target.exists() {
+                // そろっていない版 (前の失敗の残り): 置き直す
+                std::fs::remove_dir_all(&target).map_err(|e| format!("そろっていない {} を片付けられません: {e}", target.display()))?;
+            }
+            let stage = std::env::temp_dir().join(format!("btl_place_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&stage);
+            std::fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
+            for n in [deploy::EXE, "launcher-waiter.exe"] {
+                std::fs::copy(from.join(n), stage.join(n)).map_err(|e| format!("{n} を写せません: {e}"))?;
+            }
+            let res = deploy::publish(&home, &version, &stage);
+            let _ = std::fs::remove_dir_all(&stage);
+            res?;
+            added.push(target.clone());
+        }
+        test_fail("place")?;
+        for n in ["Start.vbs", "この PC を新しいランチャーにする.bat", "この PC を元のランチャーに戻す.bat"] {
+            let to = app.join(n);
+            let fresh = !to.exists();
+            std::fs::copy(from.join(n), &to).map_err(|e| format!("{n} を置けません: {e}"))?;
+            if fresh { added.push(to); }
+        }
+        let pilot = app.join("pilot.txt");
+        let fresh = !pilot.exists();
+        launcher::write_atomic(&pilot, version.as_bytes()).map_err(|e| e.to_string())?;
+        if fresh { added.push(pilot); }
+        Ok(())
+    })();
+    if let Err(e) = r {
+        for a in added.iter().rev() {
+            if a.is_dir() { let _ = std::fs::remove_dir_all(a); } else { let _ = std::fs::remove_file(a); }
+        }
+        return Err(format!("置く途中で止まりました ({e})。\nこの回に置きかけたものは片付けました。もう一度実行できます。"));
+    }
+    Ok(format!("新しいランチャー ({version}) を置きました。\n{}\\\n\nほかの PC は、いまのランチャーのままです。\n1台だけ入れ替えるときは、その PC で app の中の「この PC を新しいランチャーにする.bat」をダブルクリックしてください。", app.display()))
 }
 
 fn start_vbs(vbs: &Path) {

@@ -24,6 +24,16 @@ fn main() {
         trial_reset: flag("--trial-reset"),
         exe_dir,
     };
+    if flag("--place-on-share") {
+        let quiet = flag("--quiet");
+        launcher_ui::app::QUIET.store(quiet, std::sync::atomic::Ordering::Relaxed);
+        let from = value("--from").map(PathBuf::from).unwrap_or_else(|| opts.exe_dir.clone());
+        let r = launcher_ui::app::place_on_share(&opts, &from);
+        let (m, code) = match r { Ok(m) => (m, 0), Err(m) => (m, 1) };
+        let _ = std::fs::write(opts.exe_dir.join("共有に置く_結果.txt"), &m);
+        if !quiet { launcher_ui::native::message_box(launcher_ui::app::NAME, &m, false); }
+        std::process::exit(code);
+    }
     if flag("--switch-this-pc") || flag("--switch-back") {
         let quiet = flag("--quiet");
         launcher_ui::app::QUIET.store(quiet, std::sync::atomic::Ordering::Relaxed);
