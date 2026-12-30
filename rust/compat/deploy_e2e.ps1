@@ -74,8 +74,8 @@ $r.A4_rollback_to_previous = ($null -ne $p) -and -not ($p.CommandLine -like "*--
 Kill-Launchers
 Run-Cli @("set-current", "python") | Out-Null
 Start-New
-$end = (Get-Date).AddSeconds(40); while ((Pythons).Count -eq 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }
-$r.A5_back_to_python = (Pythons).Count -gt 0
+$end = (Get-Date).AddSeconds(40); while (@(Pythons).Count -eq 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }
+$r.A5_back_to_python = @(Pythons).Count -gt 0
 Get-CimInstance Win32_Process | Where-Object { $_.Name -like "*py*" -or $_.Name -like "wscript*" } | ForEach-Object { Write-Output ("proc: " + $_.ProcessId + " " + $_.Name + " :: " + $_.CommandLine) }
 Write-Output ("lock: " + (Get-Content (Join-Path $local "runtime\launcher.lock") -Raw -ErrorAction SilentlyContinue))
 Get-ChildItem (Join-Path $local "logs") -Recurse -Filter *.log -ErrorAction SilentlyContinue | Select-Object -Last 2 | ForEach-Object { Get-Content $_.FullName -Tail 15 -Encoding UTF8 }
@@ -89,8 +89,8 @@ Run-Cli @("set-current", "2.0.1") | Out-Null
 Start-New
 $before = Wait-Launcher "2.0.1"
 Run-Cli @("mark-launcher", "begin", $master) | Out-Null
-$end = (Get-Date).AddSeconds(60); while ((Launchers).Count -gt 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }
-$r.B1_closes_for_update = ($null -ne $before) -and (Launchers).Count -eq 0
+$end = (Get-Date).AddSeconds(60); while (@(Launchers).Count -gt 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }
+$r.B1_closes_for_update = ($null -ne $before) -and @(Launchers).Count -eq 0
 $r.B2_waiter_running = @(Get-CimInstance Win32_Process -Filter "Name='launcher-waiter.exe'").Count -gt 0
 Run-Cli @("publish", "2.0.3", $build) | Out-Null
 Run-Cli @("set-current", "2.0.3") | Out-Null
@@ -113,21 +113,21 @@ function Link-Target($path) { return (Link-Obj $path).Path }
 Start-Process wscript.exe -ArgumentList ('"' + (Join-Path $share "Start.vbs") + '"') | Out-Null
 $end = (Get-Date).AddSeconds(40); while (-not (Test-Path (Join-Path $local "runtime\launcher.lock")) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }
 Start-Sleep -Seconds 3
-$r.C0_python_running_before = (Pythons).Count -gt 0
+$r.C0_python_running_before = @(Pythons).Count -gt 0
 $bat = Join-Path $share "app\この PC を新しいランチャーにする.bat"
 $sw = Start-Process cmd.exe -ArgumentList @("/c", "`"`"$bat`" --quiet`"") -PassThru
 $r.C1_asked_to_close_python = Answer-Yes 30
 $sw.WaitForExit(60000) | Out-Null
 $p = Wait-Launcher "2.0.3" 40
-$r.C2_this_pc_runs_new = ($null -ne $p) -and (Pythons).Count -eq 0
+$r.C2_this_pc_runs_new = ($null -ne $p) -and @(Pythons).Count -eq 0
 $r.C3_settings_db_backed_up = @(Get-ChildItem (Join-Path $local "backup") -Filter "launcher_入れ替え前_*.db" -ErrorAction SilentlyContinue).Count -gt 0
 $r.C4_shortcut_points_to_new = ((Link-Target $lnk) -like "*\app\Start.vbs")
 $r.C5_shared_current_unchanged = ([IO.File]::ReadAllText((Join-Path $share "app\current.txt")).Trim() -eq "python")
 # ほかの PC (別のローカル): いまの Python 版のまま
 $env:BUSINESS_TOOLS_LAUNCHER_LOCAL_DIR = Join-Path $Work "pc2_local"
 Start-Process wscript.exe -ArgumentList ('"' + (Join-Path $share "app\Start.vbs") + '"') | Out-Null
-$end = (Get-Date).AddSeconds(40); while ((Pythons).Count -eq 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }
-$r.C6_other_pc_stays_python = (Pythons).Count -gt 0
+$end = (Get-Date).AddSeconds(40); while (@(Pythons).Count -eq 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }
+$r.C6_other_pc_stays_python = @(Pythons).Count -gt 0
 foreach ($q in Pythons) { Stop-Process -Id $q.ProcessId -Force -ErrorAction SilentlyContinue }
 $env:BUSINESS_TOOLS_LAUNCHER_LOCAL_DIR = $local
 # 戻す
@@ -135,8 +135,8 @@ $back = Join-Path $share "app\この PC を元のランチャーに戻す.bat"
 $sw = Start-Process cmd.exe -ArgumentList @("/c", "`"`"$back`" --quiet`"") -PassThru
 $r.C7_asked_to_close_new = Answer-Yes 30
 $sw.WaitForExit(60000) | Out-Null
-$end = (Get-Date).AddSeconds(40); while ((Pythons).Count -eq 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }
-$r.C8_back_to_python = ((Pythons).Count -gt 0) -and ((Launchers).Count -eq 0)
+$end = (Get-Date).AddSeconds(40); while (@(Pythons).Count -eq 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }
+$r.C8_back_to_python = (@(Pythons).Count -gt 0) -and (@(Launchers).Count -eq 0)
 $r.C9_shortcut_restored = ((Link-Target $lnk) -eq (Join-Path $share "Start.vbs"))
 $r.C10_local_override_removed = -not (Test-Path (Join-Path $local "app\current_local.txt"))
 Kill-Pythons; Kill-Launchers
