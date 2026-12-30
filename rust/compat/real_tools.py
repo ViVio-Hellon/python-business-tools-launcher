@@ -95,7 +95,11 @@ def run_mode(name: str, label: str, app_id: str, exe: Path, mode: str) -> dict:
     LOG.append(f"==== busy {app_id} {mode}")
     s3 = cli("start", app_id, "--timeout", "90", busy=True)
     busy_stop = cli("stop", app_id)
-    r["busy_refused"] = bool(s3.get("ok")) and bool(busy_stop.get("refused")) and status(app_id).get("code") == 0
+    st_code = status(app_id).get("code")
+    # 断られたあとも動いている (0 = 使える・2 = 準備中のどちらも「動いている」)
+    r["busy_refused"] = bool(s3.get("ok")) and bool(busy_stop.get("refused")) and st_code in (0, 2)
+    # ツール側の確かめ: ready の直後の --status が「準備中」(2) なら、ready が早すぎる
+    r["status_after_ready"] = st_code
     r["busy_reason"] = busy_stop.get("message", "")
     forced = cli("stop", app_id, "--force")
     r["force"] = bool(forced.get("stopped")) and wait_status(app_id, 1)

@@ -22,6 +22,10 @@ for name, modes in r["tools"].items():
     for mode, v in (modes.items() if isinstance(modes, dict) else []):
         if isinstance(v, dict) and v.get("busy_reason"):
             print(f"{name} {mode} 断りの文: {v['busy_reason']}")
+for name, modes in r["tools"].items():
+    for mode, v in (modes.items() if isinstance(modes, dict) else []):
+        if isinstance(v, dict) and v.get("status_after_ready") == 2:
+            print(f"ツール側: {name} {mode}: ready を出した直後の --status が「準備中」(2) を返す (ready が早い)")
 for name, py in r.get("python", {}).items():
     if py.get("start_error") or py.get("stop_detail") or py.get("error"):
         print(f"Python 版 {name}: {py}")
