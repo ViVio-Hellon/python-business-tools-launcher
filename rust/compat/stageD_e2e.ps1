@@ -21,6 +21,10 @@ function Run-Bat($bat, [string[]]$extra = @()) {
   $args2 = @("/c", ('"' + '"' + $bat + '" --quiet ' + ($extra -join " ") + '"'))
   $p = Start-Process cmd.exe -ArgumentList $args2 -PassThru -WindowStyle Hidden
   $p.WaitForExit(120000) | Out-Null
+  $res = Get-Content (Join-Path $kit "共有に置く_結果.txt") -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+  $sw = Get-Content (Join-Path $env:BUSINESS_TOOLS_LAUNCHER_LOCAL_DIR "logs\switch_error.txt") -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+  Write-Host ("bat: " + (Split-Path $bat -Leaf) + " fail=" + $env:BTL_TEST_FAIL + " code=" + $p.ExitCode + " place=" + $res + " switch=" + $sw)
+  Remove-Item (Join-Path $kit "共有に置く_結果.txt"), (Join-Path $env:BUSINESS_TOOLS_LAUNCHER_LOCAL_DIR "logs\switch_error.txt") -ErrorAction SilentlyContinue
   return $p.ExitCode
 }
 function Wait-Until($block, $sec = 40) { $end = (Get-Date).AddSeconds($sec); while ((Get-Date) -lt $end) { if (& $block) { return $true }; Start-Sleep -Milliseconds 500 }; return $false }
