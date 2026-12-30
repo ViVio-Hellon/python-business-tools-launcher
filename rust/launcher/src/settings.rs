@@ -534,7 +534,13 @@ pub fn backup_copy(from: &Path, to: &Path) -> Result<()> {
     }
     let c = Connection::open(from)?;
     c.busy_timeout(std::time::Duration::from_secs(10))?;
-    c.execute("VACUUM INTO ?1", [to.to_string_lossy()])?;
+    // 同じ名前があっても失敗しないように、いったん別の名前に写してから置き換える
+    let tmp = to.with_extension("db.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    c.execute("VACUUM INTO ?1", [tmp.to_string_lossy()])?;
+    drop(c);
+    let _ = std::fs::remove_file(to);
+    std::fs::rename(&tmp, to)?;
     Ok(())
 }
 

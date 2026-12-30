@@ -295,7 +295,7 @@ pub fn switch_this_pc(opts: &Options, back: bool) -> Result<String, String> {
         let keep = p.local_app_dir().join("戻す");
         std::fs::create_dir_all(&keep).map_err(|e| e.to_string())?;
         std::fs::copy(ver_dir.join(deploy::EXE), keep.join(deploy::EXE)).map_err(|e| format!("戻すための exe を置けませんでした: {e}"))?;
-        let bat = format!("@echo off\r\nrem この PC を、いまのランチャー (Python 版) に戻します (共有につながらないときも、戻す設定だけはできます)\r\nstart \"\" /wait \"%~dp0{}\" --switch-back --home \"{}\" %*\r\n", deploy::EXE, raw_home.display());
+        let bat = format!("@echo off\r\nrem この PC を、いまのランチャー (Python 版) に戻します (共有につながらないときも、戻す設定だけはできます)\r\nstart \"\" /wait \"%~dp0{}\" --switch-back --home \"{}\" %*\r\nexit /b %errorlevel%\r\n", deploy::EXE, raw_home.display());
         let (enc, _, _) = encoding_cp932(&bat);
         std::fs::write(keep.join("この PC を元のランチャーに戻す.bat"), enc).map_err(|e| e.to_string())?;
         std::fs::write(&record, serde_json::to_string_pretty(&changed).unwrap()).map_err(|e| e.to_string())?;

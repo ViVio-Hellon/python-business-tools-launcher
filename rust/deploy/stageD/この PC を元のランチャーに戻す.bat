@@ -1,4 +1,17 @@
 @echo off
 rem この PC を、いまのランチャー (Python 版) に戻します。
-set /p VER=<"%~dp0pilot.txt"
-start "" /wait "%~dp0%VER%\launcher.exe" --switch-back --home "%~dp0.." %*
+setlocal
+set "VER="
+if exist "%~dp0pilot.txt" set /p VER=<"%~dp0pilot.txt"
+set "EXE="
+if defined VER if exist "%~dp0%VER%\launcher.exe" set "EXE=%~dp0%VER%\launcher.exe"
+rem pilot.txt が無い・版のフォルダーが無いときも、置いてある版の launcher.exe で理由を出す
+if not defined EXE for /d %%D in ("%~dp0*") do if exist "%%~fD\launcher.exe" set "EXE=%%~fD\launcher.exe"
+if not defined EXE goto noexe
+start "" /wait "%EXE%" --switch-back --home "%~dp0.." %*
+exit /b %errorlevel%
+:noexe
+echo 新しいランチャーが、まだ置かれていません。先に「共有に置く.bat」を実行してください。
+echo 何も変えていません。
+if /i not "%~1"=="--quiet" pause
+exit /b 2
