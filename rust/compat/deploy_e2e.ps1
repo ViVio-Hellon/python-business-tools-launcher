@@ -102,7 +102,11 @@ Run-Cli @("set-current", "python") | Out-Null          # 共有はいまの Pyth
 $desk = [Environment]::GetFolderPath("Desktop")
 $lnk = Join-Path $desk "業務ツール統合ランチャー (試験).lnk"
 $ws = New-Object -ComObject WScript.Shell
-$s = $ws.CreateShortcut($lnk); $s.TargetPath = (Join-Path $share "Start.vbs"); $s.Save()
+$s = $ws.CreateShortcut($lnk); $s.TargetPath = "C:\Windows\notepad.exe"; $s.Save()
+$shapp = New-Object -ComObject Shell.Application
+function Link-Obj($path) { return $shapp.Namespace((Split-Path $path)).ParseName((Split-Path $path -Leaf)).GetLink }
+$lo = Link-Obj $lnk; $lo.Path = (Join-Path $share "Start.vbs"); $lo.Save()
+function Link-Target($path) { return (Link-Obj $path).Path }
 Start-Process wscript.exe -ArgumentList ('"' + (Join-Path $share "Start.vbs") + '"') | Out-Null
 $end = (Get-Date).AddSeconds(40); while (-not (Test-Path (Join-Path $local "runtime\launcher.lock")) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }
 Start-Sleep -Seconds 3
@@ -114,7 +118,7 @@ $sw.WaitForExit(60000) | Out-Null
 $p = Wait-Launcher "2.0.3" 40
 $r.C2_this_pc_runs_new = ($null -ne $p) -and (Pythons).Count -eq 0
 $r.C3_settings_db_backed_up = @(Get-ChildItem (Join-Path $local "backup") -Filter "launcher_入れ替え前_*.db" -ErrorAction SilentlyContinue).Count -gt 0
-$r.C4_shortcut_points_to_new = ($ws.CreateShortcut($lnk).TargetPath -like "*\app\Start.vbs")
+$r.C4_shortcut_points_to_new = ((Link-Target $lnk) -like "*\app\Start.vbs")
 $r.C5_shared_current_unchanged = ([IO.File]::ReadAllText((Join-Path $share "app\current.txt")).Trim() -eq "python")
 # ほかの PC (別のローカル): いまの Python 版のまま
 $env:BUSINESS_TOOLS_LAUNCHER_LOCAL_DIR = Join-Path $Work "pc2_local"
@@ -130,7 +134,7 @@ $r.C7_asked_to_close_new = Answer-Yes 30
 $sw.WaitForExit(60000) | Out-Null
 $end = (Get-Date).AddSeconds(40); while ((Pythons).Count -eq 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }
 $r.C8_back_to_python = ((Pythons).Count -gt 0) -and ((Launchers).Count -eq 0)
-$r.C9_shortcut_restored = ($ws.CreateShortcut($lnk).TargetPath -eq (Join-Path $share "Start.vbs"))
+$r.C9_shortcut_restored = ((Link-Target $lnk) -eq (Join-Path $share "Start.vbs"))
 $r.C10_local_override_removed = -not (Test-Path (Join-Path $local "app\current_local.txt"))
 Kill-Pythons; Kill-Launchers
 Remove-Item $lnk -ErrorAction SilentlyContinue
