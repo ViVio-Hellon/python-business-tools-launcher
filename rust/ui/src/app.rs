@@ -24,6 +24,8 @@ use crate::settings_ctl;
 use crate::{native, screen, BarTool, BarWindow, MessageWindow, PasswordWindow, ProgressWindow, Step};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// 知らせ・確かめを出さない (bat に --quiet を付けたとき。自動の試験だけで使う)
+pub static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub const NAME: &str = "業務ツール統合ランチャー";
 pub const START_TIMEOUT: Duration = Duration::from_secs(90);
 pub const DEFAULT_SELECT_OVER: i32 = 6;
@@ -131,6 +133,10 @@ pub fn fatal(message: &str) {
 /// 確かめの窓 (Windows の標準の窓。画面のイベントループを始める前に使う)。
 /// buttons が2つなら「いいえ」「はい」として、はい = 1 / いいえ = 0 を返す。1つなら OK = 0
 pub fn ask_blocking(text: &str, buttons: &[&str]) -> i32 {
+    // --quiet (自動の試験): 聞かずに「はい」として進める。ふだんはいつも聞く
+    if QUIET.load(std::sync::atomic::Ordering::Relaxed) {
+        return if buttons.len() >= 2 { 1 } else { 0 };
+    }
     native::message_box(NAME, text, buttons.len() >= 2)
 }
 

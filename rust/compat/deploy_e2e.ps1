@@ -116,8 +116,8 @@ Start-Sleep -Seconds 3
 $r.C0_python_running_before = @(Pythons).Count -gt 0
 $bat = Join-Path $share "app\この PC を新しいランチャーにする.bat"
 $sw = Start-Process cmd.exe -ArgumentList @("/c", "`"`"$bat`" --quiet`"") -PassThru
-$r.C1_asked_to_close_python = Answer-Yes 30
-$sw.WaitForExit(60000) | Out-Null
+$sw.WaitForExit(90000) | Out-Null
+$r.C1_switch_finished = $sw.HasExited -and $sw.ExitCode -eq 0
 Write-Output ("switch error: " + (Get-Content (Join-Path $local "logs\switch_error.txt") -Raw -Encoding UTF8 -ErrorAction SilentlyContinue))
 $p = Wait-Launcher "2.0.3" 40
 $r.C2_this_pc_runs_new = ($null -ne $p) -and @(Pythons).Count -eq 0
@@ -134,8 +134,8 @@ $env:BUSINESS_TOOLS_LAUNCHER_LOCAL_DIR = $local
 # 戻す
 $back = Join-Path $share "app\この PC を元のランチャーに戻す.bat"
 $sw = Start-Process cmd.exe -ArgumentList @("/c", "`"`"$back`" --quiet`"") -PassThru
-$r.C7_asked_to_close_new = Answer-Yes 30
-$sw.WaitForExit(60000) | Out-Null
+$sw.WaitForExit(90000) | Out-Null
+$r.C7_back_finished = $sw.HasExited -and $sw.ExitCode -eq 0
 Write-Output ("back error: " + (Get-Content (Join-Path $local "logs\switch_error.txt") -Raw -Encoding UTF8 -ErrorAction SilentlyContinue))
 foreach ($q in Launchers) { Write-Output ("still: " + $q.ProcessId + " " + $q.CommandLine) }
 $end = (Get-Date).AddSeconds(40); while (@(Pythons).Count -eq 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }

@@ -26,6 +26,7 @@ fn main() {
     };
     if flag("--switch-this-pc") || flag("--switch-back") {
         let quiet = flag("--quiet");
+        launcher_ui::app::QUIET.store(quiet, std::sync::atomic::Ordering::Relaxed);
         match launcher_ui::app::switch_this_pc(&opts, flag("--switch-back")) {
             Ok(m) => { if !quiet { launcher_ui::native::message_box(launcher_ui::app::NAME, &m, false); } }
             Err(m) => {
