@@ -25,5 +25,11 @@ for name, modes in r["tools"].items():
 for name, py in r.get("python", {}).items():
     if py.get("start_error") or py.get("stop_detail") or py.get("error"):
         print(f"Python 版 {name}: {py}")
-print("\n--- 記録 (最後の 80 行)")
-print("\n".join(r.get("log", [])))
+print(f"止める前に動いていたもの: {t.get('alive_before_stop')}")
+print("\n--- 記録 (処理中の試験と、同時に起動の試験)")
+show = False
+for line in r.get("log", []):
+    if line.startswith("==== "):
+        show = ("busy" in line and any(k in line for k in ("coil", "packaging", "all-tools") ) and "desktop" in line) or "together" in line
+    if show:
+        print(line)

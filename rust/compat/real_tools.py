@@ -92,6 +92,7 @@ def run_mode(name: str, label: str, app_id: str, exe: Path, mode: str) -> dict:
     st = cli("stop", app_id)
     r["stop"] = bool(st.get("stopped")) and wait_status(app_id, 1)
     # 処理中 (試験のときだけ: LAUNCHER_CONTRACT_TEST_BUSY=1) → 断られる → 強制終了
+    LOG.append(f"==== busy {app_id} {mode}")
     s3 = cli("start", app_id, "--timeout", "90", busy=True)
     busy_stop = cli("stop", app_id)
     r["busy_refused"] = bool(s3.get("ok")) and bool(busy_stop.get("refused")) and status(app_id).get("code") == 0
@@ -128,7 +129,10 @@ def main() -> int:
     # 全部を同時に起動 (デスクトップ版) → 1つを止める → ほかは動いたまま
     for name, label, app_id, exe in present:
         cli("register", app_id, label, str(exe), "--contract", "1", "--mode", "desktop")
+    LOG.append("==== together")
     started = {app_id: bool(cli("start", app_id, "--timeout", "120").get("ok")) for _, _, app_id, _ in present}
+    time.sleep(10)
+    result["together"]["alive_before_stop"] = {app_id: status(app_id).get("code") == 0 for _, _, app_id, _ in present}
     result["together"]["all_started"] = all(started.values()) and len(started) == len(TARGETS)
     result["together"]["started"] = started
     if present:
@@ -144,7 +148,7 @@ def main() -> int:
     for name, label, app_id, exe in present:
         result["python"][name] = python_launcher(name, label, app_id, exe)
         print("python", name, json.dumps(result["python"][name], ensure_ascii=False), flush=True)
-    result["log"] = LOG[-80:]
+    result["log"] = LOG
     OUT.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     return 0
 

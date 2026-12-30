@@ -100,7 +100,7 @@ Run-Cli @("set-setting", "tool_master", "") | Out-Null
 Run-Cli @("set-current", "python") | Out-Null          # 共有はいまの Python 版のまま (ほかの PC)
 [IO.File]::WriteAllText((Join-Path $share "app\pilot.txt"), "2.0.3")
 $desk = [Environment]::GetFolderPath("Desktop")
-$lnk = Join-Path $desk "業務ツール統合ランチャー (試験).lnk"
+$lnk = Join-Path $desk "launcher-switch-test.lnk"
 $ws = New-Object -ComObject WScript.Shell
 $s = $ws.CreateShortcut($lnk); $s.TargetPath = "C:\Windows\notepad.exe"; $s.Save()
 $shapp = New-Object -ComObject Shell.Application
