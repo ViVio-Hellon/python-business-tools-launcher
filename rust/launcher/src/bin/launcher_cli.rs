@@ -95,6 +95,30 @@ fn run(p: &Placement, command: &str, rest: &[String]) -> launcher::Result<()> {
             println!("{}", json!({"stopped": o.stopped, "refused": o.refused, "failed": o.failed, "message": o.reason,
                                   "method": o.method}));
         }
+        "publish" => {
+            // publish <版> <写す元のフォルダー>   (--home の共有のホームへ置く)
+            let (Some(v), Some(from)) = (rest.first(), rest.get(1)) else { return Err(launcher::Error::Invalid("publish <版> <フォルダー>".into())) };
+            let dir = launcher::deploy::publish(&p.home, v, std::path::Path::new(from)).map_err(launcher::Error::Invalid)?;
+            println!("{}", json!({"published": v, "dir": dir.display().to_string()}));
+        }
+        "set-current" => {
+            let Some(v) = rest.first() else { return Err(launcher::Error::Invalid("set-current <版|python>".into())) };
+            launcher::deploy::set_current(&p.home, v).map_err(launcher::Error::Invalid)?;
+            println!("{}", json!({"current": v}));
+        }
+        "set-setting" => {
+            let (Some(k), Some(v)) = (rest.first(), rest.get(1)) else { return Err(launcher::Error::Invalid("set-setting <キー> <値>".into())) };
+            Settings::open(&p.settings_db())?.set_pc_setting(k, v)?;
+            println!("{}", json!({"set": k}));
+        }
+        "mark-launcher" => {
+            // mark-launcher begin|end <マスタ>
+            let (Some(op), Some(m)) = (rest.first(), rest.get(1)) else { return Err(launcher::Error::Invalid("mark-launcher begin|end <マスタ>".into())) };
+            let path = std::path::Path::new(m);
+            if !path.exists() { launcher::master_write::ensure(path)?; }
+            if op == "begin" { launcher::fleet::begin(path, launcher::fleet::LAUNCHER_MARK, "ランチャー", "", "")?; } else { launcher::fleet::end(path, launcher::fleet::LAUNCHER_MARK, "")?; }
+            println!("{}", json!({"mark": op}));
+        }
         "register" => {
             // register <app_id> <表示名> <起動ファイル> [--contract 1|legacy] [--mode desktop|browser] [--port N]
             let s = Settings::open(&p.settings_db())?;

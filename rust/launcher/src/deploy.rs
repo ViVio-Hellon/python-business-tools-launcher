@@ -33,7 +33,9 @@ pub enum Current {
 
 /// `current.txt` を読む
 pub fn read_current(p: &Placement) -> Current {
-    let path = p.current_version_file();
+    // この PC だけ先に入れ替えたとき (段階D): ローカルの current_local.txt が優先
+    let local = p.local_app_dir().join("current_local.txt");
+    let path = if local.is_file() { local } else { p.current_version_file() };
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) => return Current::Unreadable(format!("{} を読めません: {e}", path.display())),
@@ -336,5 +338,62 @@ mod tests {
         for bad in ["", "..", "../x", "a\\b", "a/b", "2.0.tmp-1", "C:x"] {
             assert!(!valid_version_name(bad), "{bad}");
         }
+    }
+}
+
+/// 共有のホームへ版を置く (配る): `<ホーム>\app\<版>.tmp-<番号>` へ写し、manifest を書き、`<版>` に名前を変える。
+/// 動いている版には触らない (足すだけ)。もうある版は置き直さない
+pub fn publish(home: &Path, version: &str, from: &Path) -> Result<PathBuf, String> {
+    if !valid_version_name(version) {
+        return Err(format!("版の名前が正しくありません: {version:?}"));
+    }
+    let app = home.join("app");
+    let target = app.join(version);
+    if target.exists() {
+        return Err(format!("{version} はもう置いてあります (置き直すときは別の版の名前にしてください)"));
+    }
+    std::fs::create_dir_all(&app).map_err(|e| e.to_string())?;
+    let tmp = (1..1000).map(|n| app.join(format!("{version}.tmp-{n}"))).find(|d| !d.exists()).ok_or("写す途中のフォルダーを作れません")?;
+    let r = (|| -> Result<(), String> {
+        copy_tree(from, &tmp)?;
+        let _ = std::fs::remove_file(tmp.join(MANIFEST));
+        write_manifest(&tmp).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &target).map_err(|e| e.to_string())
+    })();
+    if let Err(e) = r {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Err(e);
+    }
+    Ok(target)
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for e in std::fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+        let t = to.join(e.file_name());
+        if e.file_type().map(|t| t.is_dir()).unwrap_or(false) { copy_tree(&e.path(), &t)?; }
+        else { std::fs::copy(e.path(), &t).map_err(|x| format!("{} を写せません: {x}", e.path().display()))?; }
+    }
+    Ok(())
+}
+
+/// 共有の current.txt を書く (全 PC の次の起動で、その版になる。"python" なら Python 版に戻る)
+pub fn set_current(home: &Path, value: &str) -> Result<(), String> {
+    if !value.eq_ignore_ascii_case(PYTHON) && !(valid_version_name(value) && sizes_match(&home.join("app").join(value)).is_ok()) {
+        return Err(format!("{value} は、共有に置いた完全な版ではありません"));
+    }
+    std::fs::create_dir_all(home.join("app")).map_err(|e| e.to_string())?;
+    crate::write_atomic(&home.join("app").join("current.txt"), value.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// この PC だけの版 (段階D の入れ替え)。共有の current.txt より優先。None で消す (共有の current.txt に戻る)
+pub fn set_local_current(p: &Placement, value: Option<&str>) -> Result<(), String> {
+    let path = p.local_app_dir().join("current_local.txt");
+    match value {
+        Some(v) => {
+            std::fs::create_dir_all(p.local_app_dir()).map_err(|e| e.to_string())?;
+            crate::write_atomic(&path, v.as_bytes()).map_err(|e| e.to_string())
+        }
+        None => { let _ = std::fs::remove_file(path); Ok(()) }
     }
 }

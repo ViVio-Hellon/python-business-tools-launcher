@@ -1,0 +1,45 @@
+name: deploy-e2e
+
+# C6 and stage D on a test share folder only (the production Start.vbs, current.txt and shared master are not touched):
+# deploy -> update -> broken version falls back to the previous one -> roll back -> back to Python,
+# self-update (close all PCs -> waiter restarts with the new version), and switching one PC first / switching back.
+on:
+  push:
+    branches: [claude/web-app-foundation-spec-mtk7zk]
+    paths:
+      - "rust/**"
+      - ".github/workflows/deploy-e2e.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Rust toolchain
+        run: rustup show
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            rust/target
+          key: deploy-e2e-${{ hashFiles('rust/Cargo.lock') }}
+      - name: Build
+        working-directory: rust
+        run: |
+          cargo build --release -p launcher-ui --bin launcher
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          cargo build --release -p launcher --bin launcher-waiter --bin launcher-cli
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+      - name: Deploy, update, fall back, roll back, self-update, switch one PC and back
+        timeout-minutes: 25
+        shell: powershell
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File rust\compat\deploy_e2e.ps1 -Repo (Get-Location).Path -Bin (Resolve-Path rust\target\release).Path -Work "$env:RUNNER_TEMP\deploy" -Out "$env:RUNNER_TEMP\deploy.json"
+          if ($LASTEXITCODE -ne 0) { throw "deploy e2e failed" }

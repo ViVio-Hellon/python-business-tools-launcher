@@ -230,3 +230,25 @@ pub fn message_box(title: &str, text: &str, yes_no: bool) -> i32 {
         0
     }
 }
+
+/// ショートカット (.lnk) の行き先を書き換える (段階D の入れ替え・戻し)
+pub fn set_shortcut_target(lnk: &std::path::Path, target: &std::path::Path) -> bool {
+    #[cfg(windows)]
+    unsafe {
+        use windows::core::{Interface, HSTRING};
+        use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READWRITE};
+        use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) else { return false };
+        let Ok(file) = link.cast::<IPersistFile>() else { return false };
+        if lnk.exists() && file.Load(&HSTRING::from(lnk.as_os_str()), STGM_READWRITE).is_err() { return false; }
+        if link.SetPath(&HSTRING::from(target.as_os_str())).is_err() { return false; }
+        if let Some(d) = target.parent() { let _ = link.SetWorkingDirectory(&HSTRING::from(d.as_os_str())); }
+        return file.Save(&HSTRING::from(lnk.as_os_str()), true).is_ok();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (lnk, target);
+        false
+    }
+}

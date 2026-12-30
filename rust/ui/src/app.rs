@@ -193,6 +193,95 @@ fn shortcut_candidates() -> Vec<PathBuf> {
         .filter(|p| p.extension().map(|x| x.eq_ignore_ascii_case("lnk")).unwrap_or(false)).collect()
 }
 
+/// ロックを持っているランチャー (新旧どちらでも) が動いていれば、閉じてよいかを聞いて閉じる。
+/// 番号・起動時刻・道を確かめてから止める (名前では止めない)。ツールは止めない
+pub fn close_running_launcher(lock: &Path, question: &str) -> Result<(), String> {
+    let Some(info) = guard::real_launcher_running(&lock.to_path_buf()) else { return Ok(()) };
+    if ask_blocking(question, &["いいえ", "はい"]) != 1 {
+        return Err("やめました (いまのランチャーはそのままです)。".into());
+    }
+    let id = Identity::of(info.pid).filter(|_| guard::holder_alive(&info)).ok_or("いまのランチャーを確かめられませんでした")?;
+    launcher::process::close_windows(id.pid);
+    let end = Instant::now() + Duration::from_secs(5);
+    while id.still_same() && Instant::now() < end { std::thread::sleep(Duration::from_millis(200)); }
+    if id.still_same() { launcher::process::terminate_verified(&id); }
+    let end = Instant::now() + Duration::from_secs(5);
+    while id.still_same() && Instant::now() < end { std::thread::sleep(Duration::from_millis(200)); }
+    if id.still_same() { return Err("いまのランチャーを閉じられませんでした。手で［終了］してから、もう一度ためしてください。".into()); }
+    Ok(())
+}
+
+/// 段階D: この PC だけ新しいランチャーに入れ替える / 戻す。どちらも bat のダブルクリックだけで済むようにする。
+/// * 入れ替え: いまのランチャーを閉じる (聞いてから) → 設定DB の写しを取る → この PC だけの版 (current_local.txt) を書く →
+///   この PC の Start.vbs へのショートカットを app\Start.vbs へ向け直す (元の行き先は覚えておく) → 新しいランチャーを起動
+/// * 戻し: 新しいランチャーを閉じる → ショートカットを元に戻す → current_local.txt を消す → いまの (Python 版) ランチャーを起動
+/// 共有の Start.vbs・current.txt・マスタは変えない (ほかの PC はいまのまま)
+pub fn switch_this_pc(opts: &Options, back: bool) -> Result<String, String> {
+    // bat は "<app>\.." を渡すので、道を整える (ショートカットの行き先と比べるため)
+    let home = opts.home.clone().map(|h| launcher::normalize_lexically(&h)).filter(|h| h.join("Start.vbs").is_file()).ok_or("ランチャーのフォルダーが分かりません (bat から起動してください)")?;
+    let local = opts.local.clone().unwrap_or_else(launcher::placement::default_local_root);
+    let p = Placement::new(home.clone(), local.clone());
+    let lock = p.lock_file();
+    let record = p.local_app_dir().join("switch_shortcuts.json");
+    let new_vbs = home.join("app").join("Start.vbs");
+    let old_vbs = home.join("Start.vbs");
+    if !back {
+        let version = std::fs::read_to_string(home.join("app").join("pilot.txt")).ok().map(|s| s.trim_start_matches('\u{feff}').trim().to_string())
+            .filter(|v| deploy::valid_version_name(v)).ok_or("app\\pilot.txt に、入れ替える版の名前を書いてください")?;
+        if !new_vbs.is_file() { return Err(format!("{} がありません", new_vbs.display())); }
+        close_running_launcher(&lock, "いまのランチャーが動いています。\nこの PC を新しいランチャーに入れ替えるため、閉じてよいですか?\n(ツールは止めません)")?;
+        // 設定DB の写し (入れ替えの前に、いつも取る)
+        let _ = p.ensure_local_dirs();
+        let db = p.settings_db();
+        let backup = if db.is_file() {
+            let to = p.backup_dir().join(format!("launcher_入れ替え前_{}.db", launcher::now_text().replace(['-', ':', ' ', '/'], "")));
+            launcher::settings::vacuum_into(&db, &to).map_err(|e| format!("設定DB の写しを取れませんでした: {e}"))?;
+            Some(to)
+        } else { None };
+        deploy::set_local_current(&p, Some(&version))?;
+        // ショートカットを向け直す (元の行き先を覚える)
+        let mut changed: Vec<(String, String)> = std::fs::read_to_string(&record).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        for lnk in shortcut_candidates() {
+            if let Some(t) = native::shortcut_target(&lnk) {
+                if fleet::normalize(&t.to_string_lossy()) == fleet::normalize(&old_vbs.to_string_lossy()) && native::set_shortcut_target(&lnk, &new_vbs) {
+                    changed.push((lnk.display().to_string(), t.display().to_string()));
+                }
+            }
+        }
+        // デスクトップにショートカットが無ければ作る
+        let desk = PathBuf::from(launcher::desktop_dir()).join(format!("{NAME}.lnk"));
+        if !changed.iter().any(|(l, _)| PathBuf::from(l) == desk) && !desk.exists() && native::set_shortcut_target(&desk, &new_vbs) {
+            changed.push((desk.display().to_string(), String::new()));
+        }
+        let _ = std::fs::create_dir_all(p.local_app_dir());
+        let _ = std::fs::write(&record, serde_json::to_string_pretty(&changed).unwrap());
+        start_vbs(&new_vbs);
+        Ok(format!("この PC を新しいランチャー ({version}) に入れ替えました。\n設定DB の写し: {}\nショートカット: {} 件を向け直しました。\n戻すときは「この PC を元のランチャーに戻す.bat」をダブルクリックしてください。",
+            backup.map(|b| b.display().to_string()).unwrap_or("(設定DB はまだありません)".into()), changed.len()))
+    } else {
+        close_running_launcher(&lock, "新しいランチャーが動いています。\n元のランチャーに戻すため、閉じてよいですか?\n(ツールは止めません)")?;
+        let changed: Vec<(String, String)> = std::fs::read_to_string(&record).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let mut restored = 0;
+        for (lnk, target) in &changed {
+            let l = PathBuf::from(lnk);
+            if target.is_empty() { if std::fs::remove_file(&l).is_ok() { restored += 1; } }
+            else if native::set_shortcut_target(&l, Path::new(target)) { restored += 1; }
+        }
+        let _ = std::fs::remove_file(&record);
+        deploy::set_local_current(&p, None)?;
+        start_vbs(&old_vbs);
+        Ok(format!("この PC を元のランチャーに戻しました。\nショートカット: {restored} 件を元に戻しました。"))
+    }
+}
+
+fn start_vbs(vbs: &Path) {
+    let mut cmd = std::process::Command::new("wscript.exe");
+    cmd.arg(vbs);
+    if let Some(d) = vbs.parent() { cmd.current_dir(d); }
+    launcher::process::detach(&mut cmd);
+    let _ = cmd.spawn();
+}
+
 /// 試しの起動: 本物を読むだけで写し、写しの場所と、いまのランチャーの場所を返す
 fn prepare_trial(opts: &Options) -> Result<(Placement, Option<PathBuf>), String> {
     let real_local = opts.local.clone().unwrap_or_else(launcher::placement::default_local_root);
@@ -207,20 +296,8 @@ fn prepare_trial(opts: &Options) -> Result<(Placement, Option<PathBuf>), String>
         if real_home.is_none() { return Err("いまのランチャーの場所が選ばれなかったので、試しをやめました。".into()); }
     }
     // いまのランチャーが動いていれば、閉じてよいかを聞く (同じ PC で同時に動かさない)
-    let real_lock = real_local.join("runtime").join("launcher.lock");
-    if let Some(info) = guard::real_launcher_running(&real_lock) {
-        let a = ask_blocking("いまのランチャーが動いています。\n試しを始めるため、いまのランチャーを閉じてよいですか?\n(ツールは止めません。試しが終わったら、いまのランチャーを起動し直します)", &["やめる", "閉じて始める"]);
-        if a != 1 { return Err("試しをやめました (いまのランチャーはそのままです)。".into()); }
-        // 番号・起動時刻・道を確かめてから止める (名前では止めない)
-        let id = Identity::of(info.pid).filter(|_| guard::holder_alive(&info)).ok_or("いまのランチャーを確かめられませんでした")?;
-        launcher::process::close_windows(id.pid);
-        let end = Instant::now() + Duration::from_secs(5);
-        while id.still_same() && Instant::now() < end { std::thread::sleep(Duration::from_millis(200)); }
-        if id.still_same() { launcher::process::terminate_verified(&id); }
-        let end = Instant::now() + Duration::from_secs(5);
-        while id.still_same() && Instant::now() < end { std::thread::sleep(Duration::from_millis(200)); }
-        if id.still_same() { return Err("いまのランチャーを閉じられませんでした。手で［終了］してから、もう一度試してください。".into()); }
-    }
+    close_running_launcher(&real_local.join("runtime").join("launcher.lock"),
+        "いまのランチャーが動いています。\n試しを始めるため、いまのランチャーを閉じてよいですか?\n(ツールは止めません。試しが終わったら、いまのランチャーを起動し直します)")?;
     let local = trial_root.join("local");
     let home = trial_root.join("home");
     let share = trial_root.join("share");
@@ -961,7 +1038,8 @@ fn close_for_update(app: &Shared, master: &Path) {
         // 待ち番はローカルへ写して動かす (更新の途中の共有フォルダーのファイルを使わない)
         let local = p.local_dir("runtime").join(w.file_name().unwrap());
         let _ = std::fs::copy(&w, &local);
-        let start_vbs = p.home.join("Start.vbs");
+        // 新しいランチャーは app\Start.vbs から起動する (ホームの Start.vbs はいまの Python 版のもの)
+        let start_vbs = if p.home.join("app").join("Start.vbs").is_file() { p.home.join("app").join("Start.vbs") } else { p.home.join("Start.vbs") };
         let command = serde_json::to_string(&vec!["wscript.exe".to_string(), start_vbs.to_string_lossy().into_owned()]).unwrap();
         let mut cmd = std::process::Command::new(&local);
         cmd.args(["--master", &master.to_string_lossy(), "--command", &command, "--pid-file", &p.local_dir("runtime").join("waiter.pid").to_string_lossy()]);

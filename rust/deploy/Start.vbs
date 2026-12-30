@@ -5,7 +5,7 @@
 '  Start.vbs はいまのまま (Python 版) です。これは試験用のフォルダーで確かめるための下書きです。
 '
 '  流れ (docs/段階C0_設計.md C0-2):
-'   1. ホームの app\current.txt を読む。読めなければ 7 へ。"python" なら Python 版を起動
+'   1. ローカルの app\current_local.txt (この PC だけ先に入れ替えたとき)、無ければホームの app\current.txt を読む。読めなければ 7 へ。"python" なら Python 版を起動
 '   2. ローカルの app\<版>\ が manifest.txt と大きさで合えば 6 へ
 '   3. ローカルの app\<版>.tmp-<番号>\ へ写す
 '   4. 写した各ファイルの大きさを manifest.txt と比べる。合わなければ写しかけを消して 7 へ
@@ -28,13 +28,17 @@ Set fso = CreateObject("Scripting.FileSystemObject")
 Set sh = CreateObject("WScript.Shell")
 
 home = fso.GetParentFolderName(WScript.ScriptFullName)
+' app\ の中に置いた Start.vbs (段階D の入れ替え) なら、ホームはその上
+If LCase(fso.GetFileName(home)) = "app" Then home = fso.GetParentFolderName(home)
 localRoot = sh.ExpandEnvironmentStrings("%BUSINESS_TOOLS_LAUNCHER_LOCAL_DIR%")
 If localRoot = "%BUSINESS_TOOLS_LAUNCHER_LOCAL_DIR%" Or localRoot = "" Then
     localRoot = sh.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\BusinessToolsLauncher"
 End If
 appLocal = localRoot & "\app"
 
-version = ReadFirstLine(home & "\app\current.txt")
+' この PC だけ先に入れ替えたとき (段階D): ローカルの current_local.txt が共有の current.txt より優先
+version = ReadFirstLine(appLocal & "\current_local.txt")
+If version = "" Then version = ReadFirstLine(home & "\app\current.txt")
 If version = "" Then
     StartOffline "current.txt を読めません"
 ElseIf LCase(version) = "python" Then

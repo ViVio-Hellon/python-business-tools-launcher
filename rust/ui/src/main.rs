@@ -24,6 +24,14 @@ fn main() {
         trial_reset: flag("--trial-reset"),
         exe_dir,
     };
+    if flag("--switch-this-pc") || flag("--switch-back") {
+        let quiet = flag("--quiet");
+        match launcher_ui::app::switch_this_pc(&opts, flag("--switch-back")) {
+            Ok(m) => { if !quiet { launcher_ui::native::message_box(launcher_ui::app::NAME, &m, false); } }
+            Err(m) => { if !quiet { launcher_ui::native::message_box(launcher_ui::app::NAME, &m, false); } std::process::exit(1); }
+        }
+        return;
+    }
     if let Err(message) = launcher_ui::app::run(opts) {
         launcher_ui::app::fatal(&message);
         std::process::exit(1);
