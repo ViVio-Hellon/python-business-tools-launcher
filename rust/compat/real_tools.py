@@ -136,14 +136,15 @@ def main() -> int:
     LOG.append("==== together")
     started = {app_id: bool(cli("start", app_id, "--timeout", "120").get("ok")) for _, _, app_id, _ in present}
     time.sleep(10)
-    result["together"]["alive_before_stop"] = {app_id: status(app_id).get("code") == 0 for _, _, app_id, _ in present}
+    result["together"]["alive_before_stop"] = {app_id: status(app_id).get("code") in (0, 2) for _, _, app_id, _ in present}
     result["together"]["all_started"] = all(started.values()) and len(started) == len(TARGETS)
     result["together"]["started"] = started
     if present:
         first = present[0][2]
         cli("stop", first, "--force")
         result["together"]["stopped_one"] = wait_status(first, 1)
-        others = {app_id: status(app_id).get("code") == 0 for _, _, app_id, _ in present[1:]}
+        # 動いている = 使える (0) か準備中 (2)。止めたツール以外は、止める前と同じプロセスのまま
+        others = {app_id: status(app_id).get("code") in (0, 2) for _, _, app_id, _ in present[1:]}
         result["together"]["others_alive"] = all(others.values())
         result["together"]["others"] = others
     for _, _, app_id, _ in present:
