@@ -1,0 +1,29 @@
+"""real_tools.py の結果を表にして出す (○ / ×)。"""
+import json
+import sys
+
+r = json.load(open(sys.argv[1], encoding="utf-8"))
+cols = ["register", "start", "again_same", "stop", "busy_refused", "force"]
+head = ["登録", "起動", "もう一度", "停止", "処理中で断る", "強制終了"]
+mark = lambda v: "○" if v else "×"
+print("| ツール | モード | " + " | ".join(head) + " | Python 版から起動・停止 |")
+print("|---|---|" + "---|" * (len(cols) + 1))
+for name, modes in r["tools"].items():
+    if "error" in modes:
+        print(f"| {name} | - | {modes['error']} |")
+        continue
+    py = r["python"].get(name, {})
+    for mode, v in modes.items():
+        pyt = (mark(py.get("start")) + mark(py.get("stop"))) if mode == "desktop" else ""
+        print(f"| {name} | {mode} | " + " | ".join(mark(v.get(c)) for c in cols) + f" | {pyt} |")
+t = r.get("together", {})
+print(f"\n同時に起動: {mark(t.get('all_started'))} {t.get('started')}\n1つを止めても、ほかは動く: {mark(t.get('others_alive'))} {t.get('others')}")
+for name, modes in r["tools"].items():
+    for mode, v in (modes.items() if isinstance(modes, dict) else []):
+        if isinstance(v, dict) and v.get("busy_reason"):
+            print(f"{name} {mode} 断りの文: {v['busy_reason']}")
+for name, py in r.get("python", {}).items():
+    if py.get("start_error") or py.get("stop_detail") or py.get("error"):
+        print(f"Python 版 {name}: {py}")
+print("\n--- 記録 (最後の 80 行)")
+print("\n".join(r.get("log", [])))

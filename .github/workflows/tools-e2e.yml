@@ -1,0 +1,116 @@
+name: tools-e2e
+
+# C6 / stage D preparation: build the real business tools from their public repositories (default branch head,
+# not modified) and combine them with the new launcher and with the current Python launcher.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/web-app-foundation-spec-mtk7zk]
+    paths:
+      - "rust/compat/real_tools.py"
+      - "rust/compat/python_real_tool.py"
+      - ".github/workflows/tools-e2e.yml"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        tool:
+          - { name: all-lines-graph-analysis, dir: src-tauri, args: "", exe: src-tauri/target/release/AllLinesGraph.exe, python: false }
+          - { name: actuals-dashboard, dir: ".", args: "-p actuals-dashboard-desktop", exe: target/release/ActualsDashboard.exe, python: false }
+          - { name: db-viewer, dir: src-tauri, args: "", exe: src-tauri/target/release/DBViewer.exe, python: false }
+          - { name: excel-layout-csv-converter, dir: src-tauri, args: "", exe: src-tauri/target/release/ExcelCsvConverter.exe, python: false }
+          - { name: Coil-tools, dir: src-tauri, args: "", exe: src-tauri/target/release/CoilPackingTools.exe, python: true }
+          - { name: python-web-tools, dir: src-tauri, args: "", exe: src-tauri/target/release/PackagingTool.exe, python: true }
+          - { name: all-tools, dir: src-tauri, args: "", exe: src-tauri/target/release/AllTools.exe, python: true }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ViVio-Hellon/${{ matrix.tool.name }}
+          path: tool
+      - name: Record the tool commit
+        working-directory: tool
+        run: git log -1 --format="%H %cs %s" | Tee-Object -FilePath ..\commit.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tool/${{ matrix.tool.dir }}
+      - name: Build the exe
+        working-directory: tool/${{ matrix.tool.dir }}
+        run: |
+          cargo build --release ${{ matrix.tool.args }}
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+      - uses: actions/setup-node@v4
+        if: matrix.tool.name == 'db-viewer'
+      - name: Arrange the tool folder (exe next to its bat files)
+        shell: pwsh
+        run: |
+          $pkg = "pkg"
+          New-Item -ItemType Directory -Force $pkg | Out-Null
+          if ("${{ matrix.tool.name }}" -eq "db-viewer") {
+            Push-Location tool/tools; npm install --no-audit --no-fund; Pop-Location
+            node tool/tools/make_exe_dist.mjs --exe tool/${{ matrix.tool.exe }} --out "$pkg" --no-settings
+            if ($LASTEXITCODE -ne 0) { throw "make_exe_dist failed" }
+          } else {
+            robocopy tool $pkg /E /XD target .git node_modules /NFL /NDL /NJH /NJS | Out-Null
+            Copy-Item tool/${{ matrix.tool.exe }} $pkg
+          }
+          Copy-Item commit.txt $pkg/_commit.txt
+          Get-ChildItem $pkg -Filter *.exe | ForEach-Object { Write-Output ("{0} {1}" -f $_.Name, $_.Length) }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tool-${{ matrix.tool.name }}
+          path: pkg/
+          if-no-files-found: error
+
+  combine:
+    needs: build
+    if: always()
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tool-*
+          path: tools
+      - name: Python packages the Python-based tools need
+        shell: pwsh
+        run: |
+          Get-ChildItem tools -Directory | ForEach-Object { Rename-Item $_.FullName ($_.Name -replace '^tool-', '') }
+          foreach ($t in "Coil-tools", "python-web-tools", "all-tools") {
+            if (Test-Path "tools/$t/requirements.txt") { python -m pip install -r "tools/$t/requirements.txt" }
+          }
+          Get-ChildItem tools -Directory | ForEach-Object { Write-Output ($_.Name + ": " + (Get-Content (Join-Path $_.FullName "_commit.txt") -ErrorAction SilentlyContinue)) }
+      - name: Rust toolchain
+        run: rustup show
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            rust/target
+          key: tools-e2e-${{ hashFiles('rust/Cargo.lock') }}
+      - name: Build launcher-cli
+        working-directory: rust
+        run: cargo build --release -p launcher --bin launcher-cli
+      - name: Combine the real tools with the new and the current launcher
+        timeout-minutes: 75
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python rust\compat\real_tools.py rust\target\release\launcher-cli.exe tools "$env:RUNNER_TEMP\real_tools.json"
+      - name: Result table
+        if: always()
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python rust\compat\real_tools_table.py "$env:RUNNER_TEMP\real_tools.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-tools-result
+          path: ${{ runner.temp }}/real_tools.json

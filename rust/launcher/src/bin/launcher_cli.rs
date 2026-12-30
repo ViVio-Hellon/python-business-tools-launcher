@@ -95,6 +95,27 @@ fn run(p: &Placement, command: &str, rest: &[String]) -> launcher::Result<()> {
             println!("{}", json!({"stopped": o.stopped, "refused": o.refused, "failed": o.failed, "message": o.reason,
                                   "method": o.method}));
         }
+        "register" => {
+            // register <app_id> <表示名> <起動ファイル> [--contract 1|legacy] [--mode desktop|browser] [--port N]
+            let s = Settings::open(&p.settings_db())?;
+            let (Some(id), Some(name), Some(start)) = (rest.first(), rest.get(1), rest.get(2)) else {
+                return Err(launcher::Error::Invalid("register <app_id> <表示名> <起動ファイル> [--contract 1] [--mode desktop|browser]".into()));
+            };
+            let mut t = s.get(id)?.unwrap_or_else(|| launcher::settings::Tool::new(id, name));
+            t.display_name = name.clone();
+            t.start_command = start.clone();
+            t.enabled = true;
+            if value("--contract").as_deref() == Some("1") {
+                t.contract = launcher::settings::Contract::V1;
+                t.launch_mode = value("--mode").unwrap_or_else(|| "desktop".into());
+                t.port = 0;
+            } else {
+                t.contract = launcher::settings::Contract::Legacy;
+                t.port = value("--port").and_then(|v| v.parse().ok()).unwrap_or(0);
+            }
+            s.save(&t)?;
+            println!("{}", json!({"registered": id, "contract": t.contract.as_str(), "mode": t.launch_mode}));
+        }
         "adopt" => {
             let s = Settings::open(&p.settings_db())?;
             let tools = s.all_tools(true)?;
