@@ -85,6 +85,7 @@ function Test-Variant($name, $share, $local) {
   # 入れ替え
   $code = Run-Bat $switchBat
   $r["$name.switch_ok"] = ($code -eq 0) -and (Wait-Until { foreach ($q in (Launchers)) { if ($q.ExecutablePath -like "*\app\$ver\launcher.exe") { return $true } }; $false } 40) -and ((Pythons).Count -eq 0)
+  foreach ($q in (Pythons) + (Launchers)) { Write-Host ("after switch: " + $q.ProcessId + " " + $q.Name + " " + $q.ExecutablePath + " :: " + $q.CommandLine) }
   $r["$name.switch_backup_taken"] = @(Get-ChildItem (Join-Path $local "backup") -Filter "launcher_入れ替え前_*.db" -ErrorAction SilentlyContinue).Count -gt 0
   $r["$name.switch_shortcut_new"] = (Link-Target $lnk) -like "*\app\Start.vbs"
   return $lnk
@@ -98,6 +99,7 @@ $lnk1 = Test-Variant "local" $share1 $local1
 # 戻す (共有の bat)
 $code = Run-Bat (Join-Path $share1 "app\この PC を元のランチャーに戻す.bat")
 $r["local.back_ok"] = ($code -eq 0) -and (Wait-Until { (Pythons).Count -gt 0 } 40) -and ((Launchers).Count -eq 0)
+foreach ($q in (Pythons) + (Launchers)) { Write-Host ("after back: " + $q.ProcessId + " " + $q.Name + " " + $q.ExecutablePath + " :: " + $q.CommandLine) }
 $r["local.back_shortcut_restored"] = (Link-Target $lnk1) -eq (Join-Path $share1 "Start.vbs")
 $r["local.back_override_removed"] = -not (Test-Path (Join-Path $local1 "app\current_local.txt"))
 Kill-All $local1
