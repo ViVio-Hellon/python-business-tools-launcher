@@ -15,13 +15,14 @@ $env:USERNAME = "user-01"; $env:COMPUTERNAME = "PC-001"
 # 共有のホーム: いまの Python 版 (リポジトリの直下) を置く。rust\ と .git は置かない
 New-Item -ItemType Directory -Force $share | Out-Null
 robocopy $Repo $share /E /XD rust .git .github screens package tests /NFL /NDL /NJH /NJS | Out-Null
+$global:LASTEXITCODE = 0
 New-Item -ItemType Directory -Force (Join-Path $share "app") | Out-Null
 Copy-Item (Join-Path $Repo "rust\deploy\Start.vbs") (Join-Path $share "app\Start.vbs")
 Copy-Item (Join-Path $Repo "rust\deploy\stageD\*.bat") (Join-Path $share "app")
 $build = Join-Path $Work "build"; New-Item -ItemType Directory -Force $build | Out-Null
 Copy-Item (Join-Path $Bin "launcher.exe"), (Join-Path $Bin "launcher-waiter.exe") $build
 $cli = Join-Path $Bin "launcher-cli.exe"
-function Cli { param([string[]]$a) $o = & $cli --home $share --local $local @a; return ($o | Select-Object -Last 1 | ConvertFrom-Json) }
+function Run-Cli { param([string[]]$a) $o = & $cli --home $share --local $local @a; return ($o | Select-Object -Last 1 | ConvertFrom-Json) }
 function Launchers { @(Get-CimInstance Win32_Process -Filter "Name='launcher.exe'") }
 function Kill-Launchers { foreach ($p in Launchers) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Seconds 1; Remove-Item (Join-Path $local "runtime\launcher.lock") -ErrorAction SilentlyContinue }
 function Pythons { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*launcher.py*" -and $_.Name -like "python*" }) }
@@ -47,31 +48,31 @@ function Answer-Yes($sec = 20) {
 }
 
 # ---- A. 配布・更新・失敗した版・戻す -------------------------------------------
-Cli @("publish", "2.0.0", $build) | Out-Null
-Cli @("set-current", "2.0.0") | Out-Null
+Run-Cli @("publish", "2.0.0", $build) | Out-Null
+Run-Cli @("set-current", "2.0.0") | Out-Null
 Start-New
 $p = Wait-Launcher "2.0.0"
 $r.A1_deploy_runs_local_copy = ($null -ne $p) -and ($p.ExecutablePath -like "$local*")
 Kill-Launchers
-Cli @("publish", "2.0.1", $build) | Out-Null
-Cli @("set-current", "2.0.1") | Out-Null
+Run-Cli @("publish", "2.0.1", $build) | Out-Null
+Run-Cli @("set-current", "2.0.1") | Out-Null
 Start-New
 $r.A2_update_runs_new = $null -ne (Wait-Launcher "2.0.1")
 Kill-Launchers
 # 壊れた版 (共有に置いたあとで、ファイルの大きさが manifest と違う)
-Cli @("publish", "2.0.2", $build) | Out-Null
+Run-Cli @("publish", "2.0.2", $build) | Out-Null
 [IO.File]::AppendAllText((Join-Path $share "app\2.0.2\launcher.exe"), "broken")
 [IO.File]::WriteAllText((Join-Path $share "app\current.txt"), "2.0.2")
 Start-New
 $p = Wait-Launcher "2.0.1"
 $r.A3_broken_falls_back_to_previous = ($null -ne $p) -and ($p.CommandLine -like "*--offline*") -and -not (Test-Path (Join-Path $local "app\2.0.2"))
 Kill-Launchers
-Cli @("set-current", "2.0.1") | Out-Null
+Run-Cli @("set-current", "2.0.1") | Out-Null
 Start-New
 $p = Wait-Launcher "2.0.1"
 $r.A4_rollback_to_previous = ($null -ne $p) -and -not ($p.CommandLine -like "*--offline*")
 Kill-Launchers
-Cli @("set-current", "python") | Out-Null
+Run-Cli @("set-current", "python") | Out-Null
 Start-New
 $end = (Get-Date).AddSeconds(40); while ((Pythons).Count -eq 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }
 $r.A5_back_to_python = (Pythons).Count -gt 0
@@ -79,24 +80,24 @@ Kill-Pythons
 
 # ---- B. 自分の更新 (全 PC で閉じる → 待ち番が起動し直す) ------------------------
 $master = Join-Path $Work "share\launcher_ツール管理マスタ.sqlite3"
-Cli @("mark-launcher", "end", $master) | Out-Null
-Cli @("set-setting", "tool_master", $master) | Out-Null
-Cli @("set-current", "2.0.1") | Out-Null
+Run-Cli @("mark-launcher", "end", $master) | Out-Null
+Run-Cli @("set-setting", "tool_master", $master) | Out-Null
+Run-Cli @("set-current", "2.0.1") | Out-Null
 Start-New
 $before = Wait-Launcher "2.0.1"
-Cli @("mark-launcher", "begin", $master) | Out-Null
+Run-Cli @("mark-launcher", "begin", $master) | Out-Null
 $end = (Get-Date).AddSeconds(60); while ((Launchers).Count -gt 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }
 $r.B1_closes_for_update = ($null -ne $before) -and (Launchers).Count -eq 0
 $r.B2_waiter_running = @(Get-CimInstance Win32_Process -Filter "Name='launcher-waiter.exe'").Count -gt 0
-Cli @("publish", "2.0.3", $build) | Out-Null
-Cli @("set-current", "2.0.3") | Out-Null
-Cli @("mark-launcher", "end", $master) | Out-Null
+Run-Cli @("publish", "2.0.3", $build) | Out-Null
+Run-Cli @("set-current", "2.0.3") | Out-Null
+Run-Cli @("mark-launcher", "end", $master) | Out-Null
 $r.B3_restarted_with_new_version = $null -ne (Wait-Launcher "2.0.3" 60)
 Kill-Launchers
-Cli @("set-setting", "tool_master", "") | Out-Null
+Run-Cli @("set-setting", "tool_master", "") | Out-Null
 
 # ---- C. 段階D: 1台だけ入れ替える / 戻す ------------------------------------------
-Cli @("set-current", "python") | Out-Null          # 共有はいまの Python 版のまま (ほかの PC)
+Run-Cli @("set-current", "python") | Out-Null          # 共有はいまの Python 版のまま (ほかの PC)
 [IO.File]::WriteAllText((Join-Path $share "app\pilot.txt"), "2.0.3")
 $desk = [Environment]::GetFolderPath("Desktop")
 $lnk = Join-Path $desk "業務ツール統合ランチャー (試験).lnk"

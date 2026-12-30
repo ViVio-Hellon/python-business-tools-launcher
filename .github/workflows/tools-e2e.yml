@@ -60,6 +60,8 @@ jobs:
           }
           Copy-Item commit.txt $pkg/_commit.txt
           Get-ChildItem $pkg -Filter *.exe | ForEach-Object { Write-Output ("{0} {1}" -f $_.Name, $_.Length) }
+          # robocopy returns 1 when it copied files
+          exit 0
       - uses: actions/upload-artifact@v4
         with:
           name: tool-${{ matrix.tool.name }}
