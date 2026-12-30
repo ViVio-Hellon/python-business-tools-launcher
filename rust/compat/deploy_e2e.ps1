@@ -76,6 +76,9 @@ Run-Cli @("set-current", "python") | Out-Null
 Start-New
 $end = (Get-Date).AddSeconds(40); while ((Pythons).Count -eq 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }
 $r.A5_back_to_python = (Pythons).Count -gt 0
+Get-CimInstance Win32_Process | Where-Object { $_.Name -like "*py*" -or $_.Name -like "wscript*" } | ForEach-Object { Write-Output ("proc: " + $_.ProcessId + " " + $_.Name + " :: " + $_.CommandLine) }
+Write-Output ("lock: " + (Get-Content (Join-Path $local "runtime\launcher.lock") -Raw -ErrorAction SilentlyContinue))
+Get-ChildItem (Join-Path $local "logs") -Recurse -Filter *.log -ErrorAction SilentlyContinue | Select-Object -Last 2 | ForEach-Object { Get-Content $_.FullName -Tail 15 -Encoding UTF8 }
 Kill-Pythons
 
 # ---- B. 自分の更新 (全 PC で閉じる → 待ち番が起動し直す) ------------------------
