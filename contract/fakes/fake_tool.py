@@ -16,6 +16,10 @@
             両方を付けて起動すると busy になる: 連携契約 v1 §9)
     crash   起動の途中で ready も error も出さずに落ちる (終了コード 1)
 
+--desktop-only
+    窓だけのツール (photo-cleaner・Ainputcollect の形)。--browser で起動されたら
+    error (config_error) を出して 1 で終わる
+
 状態は FAKE_TOOL_STATE_DIR (無ければ一時フォルダー) の <app_id>.json に置く。
 """
 from __future__ import annotations
@@ -153,6 +157,11 @@ def run(args) -> int:
     managed = args.launcher_protocol == "1"
     base = {"protocol": PROTOCOL, "app_id": app_id, "mode": mode, "version": VERSION}
 
+    if args.desktop_only and mode == "browser":
+        emit(dict(base, event="error", pid=os.getpid(), code="config_error",
+                  message="このツールにブラウザ版はありません"))
+        return 1
+
     current = read_state(app_id)
     if current is not None:
         if current.get("mode") == mode:
@@ -286,6 +295,7 @@ def main(argv=None) -> int:
     parser.add_argument("--behavior", choices=("ok", "silent", "busy", "crash"), default="ok")
     parser.add_argument("--app-id", default="fake.contract-tool")
     parser.add_argument("--browser", action="store_true")
+    parser.add_argument("--desktop-only", action="store_true")
     parser.add_argument("--launcher-protocol", default="")
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--text", action="store_true")

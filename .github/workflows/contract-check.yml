@@ -41,6 +41,16 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -Command "& .\contract\contract_check.ps1 -Exe '$python' -ExeArgs @('contract\fakes\fake_tool.py','--behavior','ok') -AppId fake.contract-tool -ReadyTimeoutSec 20 -Strict; exit `$LASTEXITCODE"
           if ($LASTEXITCODE -ne 0) { throw "contract check failed (exit $LASTEXITCODE)" }
 
+      - name: 窓だけの偽ツールは -Modes desktop -Strict で合格する (ツール側と同じ -File の呼び方)
+        run: |
+          $env:FAKE_TOOL_STATE_DIR = Join-Path $env:RUNNER_TEMP 'fake_desktop_only'
+          $python = (Get-Command python).Source
+          $fake = (Resolve-Path 'contract\fakes\fake_tool.py').Path
+          $bat = Join-Path $env:RUNNER_TEMP 'desktop_only.bat'
+          Set-Content -Path $bat -Encoding ASCII -Value @('@echo off', "`"$python`" `"$fake`" --desktop-only --app-id fake.desktop-only %*", 'exit /b %errorlevel%')
+          powershell -NoProfile -ExecutionPolicy Bypass -File contract\contract_check.ps1 -Exe $bat -AppId fake.desktop-only -Modes desktop -ReadyTimeoutSec 20 -Strict
+          if ($LASTEXITCODE -ne 0) { throw "desktop-only contract check failed (exit $LASTEXITCODE)" }
+
       - name: 応答なし・途中で落ちる偽ツールは不合格になる
         run: |
           $python = (Get-Command python).Source

@@ -21,7 +21,9 @@
   連携契約 §1 の app_id。
 
 .PARAMETER Modes
-  確かめるモード (desktop, browser)。片方しか持たないツールは片方だけ渡す。
+  確かめるモード (desktop, browser)。片方しか持たないツールは片方だけ渡す
+  (窓だけのツール: -Modes desktop)。そのとき「別モードの起動」は「対象外」とし、
+  -Strict でも不合格に数えない。
 
   「処理中の --stop が3」「--force」は、環境変数 LAUNCHER_CONTRACT_TEST_BUSY=1 と
   --launcher-protocol 1 を付けて起動し、処理中にして確かめる (連携契約 v1 §9)。
@@ -34,6 +36,10 @@
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File contract\contract_check.ps1 -Exe dist\db-viewer.exe -AppId nlm.db-viewer
+
+.EXAMPLE
+  窓だけのツール:
+  powershell -ExecutionPolicy Bypass -File contract\contract_check.ps1 -Exe dist\photo-cleaner.exe -AppId photo-cleaner -Modes desktop -Strict
 
 .NOTES
   終了コード: 0 = すべて合格 (確かめていない項目はあってよい)、1 = 不合格が1つ以上。
@@ -61,7 +67,7 @@ $script:Started = New-Object System.Collections.ArrayList
 # ------------------------------------------------------------------
 function Add-Result([string]$Name, [string]$Outcome, [string]$Detail) {
     [void]$script:Results.Add([pscustomobject]@{ Name = $Name; Outcome = $Outcome; Detail = $Detail })
-    $mark = @{ PASS = '[合格]'; FAIL = '[不合格]'; SKIP = '[確かめていない]' }[$Outcome]
+    $mark = @{ PASS = '[合格]'; FAIL = '[不合格]'; SKIP = '[確かめていない]'; NA = '[対象外]' }[$Outcome]
     Write-Host ("{0} {1} — {2}" -f $mark, $Name, $Detail)
 }
 
@@ -319,7 +325,7 @@ function Test-Mode([string]$Mode) {
             $got = '何も来ない'; if ($null -ne $read3) { $got = $read3.Raw }
             Add-Result "$label 別モードの起動" FAIL "期待と違う: $got"
         }
-    } else { Add-Result "$label 別モードの起動" SKIP 'モードが1つだけのツール' }
+    } else { Add-Result "$label 別モードの起動" NA 'モードが1つだけのツール' }
 
     # 6. 標準出力を閉じてもツールが生きている (ランチャーが先に終わった場面)
     try { $tool.Process.StandardOutput.Close() } catch {}

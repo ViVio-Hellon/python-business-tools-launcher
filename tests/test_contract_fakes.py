@@ -112,6 +112,15 @@ class FakeToolTests(unittest.TestCase):
         self.assertEqual(self.run_once("ok", "--stop", "--force").returncode, 0)
         proc.wait(10)
 
+    def test_窓だけのツールはブラウザ版の起動をerrorで断る(self) -> None:
+        refused = self.run_once("ok", "--desktop-only", "--browser", "--launcher-protocol", "1")
+        self.assertEqual(refused.returncode, 1)
+        self.assertEqual(json.loads(refused.stdout.splitlines()[-1])["code"], "config_error")
+        proc = self.start("ok", "--desktop-only", "--launcher-protocol", "1")
+        event = self.ready(proc)
+        self.assertEqual((event["event"], event["mode"]), ("ready", "desktop"))
+        self.assertNotIn("url", event)
+
     def test_確認スクリプトはBOM付きUTF8(self) -> None:
         """日本語の Windows PowerShell 5.1 は、BOM の無い UTF-8 を CP932 として読む。"""
         self.assertTrue(CHECK.read_bytes().startswith(b"\xef\xbb\xbf"))
@@ -128,9 +137,10 @@ class FakeToolTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which("pwsh") or shutil.which("powershell"), "PowerShell が要る")
 class ContractCheckTests(unittest.TestCase):
 
-    def run_check(self, behavior: str, *extra: str) -> subprocess.CompletedProcess:
+    def run_check(self, behavior: str, *extra: str, fake_args: tuple = ()) -> subprocess.CompletedProcess:
         shell = shutil.which("pwsh") or shutil.which("powershell")
-        command = (f"& '{CHECK}' -Exe '{sys.executable}' -ExeArgs @('{FAKE}','--behavior','{behavior}') "
+        items = ",".join(f"'{a}'" for a in (str(FAKE), "--behavior", behavior, *fake_args))
+        command = (f"& '{CHECK}' -Exe '{sys.executable}' -ExeArgs @({items}) "
                    f"-AppId fake.contract-tool -ReadyTimeoutSec 8 {' '.join(extra)}; exit $LASTEXITCODE")
         env = {**os.environ, "FAKE_TOOL_STATE_DIR": tempfile.mkdtemp()}
         return subprocess.run([shell, "-NoLogo", "-NoProfile", "-Command", command],
@@ -140,6 +150,19 @@ class ContractCheckTests(unittest.TestCase):
         result = self.run_check("ok")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("不合格 0", result.stdout)
+
+    def test_窓だけのツールも合格(self) -> None:
+        result = self.run_check("ok", "-Modes desktop", fake_args=("--desktop-only",))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("[対象外] デスクトップ版 別モードの起動", result.stdout)
+        if os.name == "nt":      # ほかの OS では待ち受けのポートを調べられず、別の項目が残る
+            strict = self.run_check("ok", "-Modes desktop", "-Strict", fake_args=("--desktop-only",))
+            self.assertEqual(strict.returncode, 0, strict.stdout + strict.stderr)
+
+    def test_窓だけのツールを両モードで確かめると不合格(self) -> None:
+        """-Modes を付け忘れても、合格に見えないこと。"""
+        result = self.run_check("ok", fake_args=("--desktop-only",))
+        self.assertEqual(result.returncode, 1, result.stdout)
 
     def test_応答なしと途中で落ちるは不合格(self) -> None:
         for behavior in ("silent", "crash"):
