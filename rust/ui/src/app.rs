@@ -309,11 +309,17 @@ pub fn switch_this_pc(opts: &Options, back: bool) -> Result<String, String> {
         }
         let _ = deploy::set_local_current(&p, None);
         let _ = std::fs::remove_file(&record);
-        if python_was_running { start_vbs(&old_vbs); }
-        return Err(format!("入れ替えの途中で止まりました ({e})。\n変えたもの (ショートカット・この PC だけの版) は元に戻しました。"));
+        let mut note = String::new();
+        if python_was_running {
+            start_vbs(&old_vbs);
+            if !wait_for_launcher(&lock, 60) { note = "\nいまのランチャーの起動を確かめられませんでした。手で起動してください。".into(); }
+        }
+        return Err(format!("入れ替えの途中で止まりました ({e})。\n変えたもの (ショートカット・この PC だけの版) は元に戻しました。{note}"));
     }
     start_vbs(&new_vbs);
-    Ok(format!("この PC を新しいランチャー ({version}) に入れ替えました。\n設定DB の写し: {}\nショートカット: {} 件を向け直しました。\n戻すときは「この PC を元のランチャーに戻す.bat」をダブルクリックしてください。\n(共有につながらないときは、{} にある同じ名前の bat で戻せます)",
+    let started = wait_for_launcher(&lock, 60);
+    Ok(format!("{}この PC を新しいランチャー ({version}) に入れ替えました。\n設定DB の写し: {}\nショートカット: {} 件を向け直しました。\n戻すときは「この PC を元のランチャーに戻す.bat」をダブルクリックしてください。\n(共有につながらないときは、{} にある同じ名前の bat で戻せます)",
+        if started { "" } else { "(新しいランチャーの起動を確かめられませんでした。共有の app\\Start.vbs から起動してください)\n" },
         if db.is_file() { backup_to.display().to_string() } else { "(設定DB はまだありません)".into() }, changed.len(), p.local_app_dir().join("戻す").display()))
 }
 
@@ -330,7 +336,8 @@ fn switch_back(p: &Placement, lock: &Path, record: &Path, old_vbs: &Path, reacha
     deploy::set_local_current(p, None)?;
     if reachable {
         start_vbs(old_vbs);
-        Ok(format!("この PC を元のランチャーに戻しました。\nショートカット: {restored} 件を元に戻しました。"))
+        let started = wait_for_launcher(lock, 60);
+        Ok(format!("この PC を元のランチャーに戻しました。\nショートカット: {restored} 件を元に戻しました。{}", if started { "" } else { "\n元のランチャーの起動を確かめられませんでした。いつもどおり手で起動してください。" }))
     } else {
         Ok(format!("共有のランチャーのフォルダーにつながらないため、元のランチャーは起動していません。\n戻す設定 (ショートカット {restored} 件・この PC だけの版) は済ませました。共有につながったら、いつもどおり起動してください。"))
     }
@@ -417,6 +424,17 @@ pub fn place_on_share(opts: &Options, from: &Path) -> Result<String, String> {
         return Err(format!("置く途中で止まりました ({e})。\nこの回に置きかけたものは片付けました。もう一度実行できます。"));
     }
     Ok(format!("新しいランチャー ({version}) を置きました。\n{}\\\n\nほかの PC は、いまのランチャーのままです。\n1台だけ入れ替えるときは、その PC で app の中の「この PC を新しいランチャーにする.bat」をダブルクリックしてください。", app.display()))
+}
+
+/// 起動したランチャー (新旧どちらでも) がロックを取るまで待つ (最大 `secs` 秒)。
+/// 起動を頼んですぐ戻ると、その間に次の操作 (もう一度の入れ替えなど) が始まり、2つのランチャーが同時に動くことがあった
+fn wait_for_launcher(lock: &Path, secs: u64) -> bool {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < end {
+        if guard::real_launcher_running(&lock.to_path_buf()).is_some() { return true; }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    false
 }
 
 fn start_vbs(vbs: &Path) {
