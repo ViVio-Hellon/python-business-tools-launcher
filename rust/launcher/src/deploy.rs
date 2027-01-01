@@ -330,6 +330,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn 一式ごとの版の順() {
+        for (new, old) in [("2.0.0-alpha.2.270101.0437", "2.0.0-alpha.2"), ("2.0.0-alpha.2.270102.0001", "2.0.0-alpha.2.270101.2359"), ("2.0.0-alpha.2", "2.0.0-alpha.1")] {
+            assert!(compare_versions(new, old).is_gt(), "{new} {old}");
+            assert!(valid_version_name(new));
+        }
+    }
+
+    #[test]
     fn 版の名前を比べる() {
         assert_eq!(compare_versions("2.0.10", "2.0.9"), Ordering::Greater);
         assert_eq!(compare_versions("2.0.0", "2.0.0"), Ordering::Equal);

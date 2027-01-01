@@ -15,6 +15,11 @@ on:
       - ".github/workflows/stageD.yml"
   workflow_dispatch:
 
+# only the newest commit matters
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: windows-latest
@@ -32,6 +37,8 @@ jobs:
       - name: Build
         working-directory: rust
         run: |
+          # a new version name for every kit, so a launcher placed earlier on the share is never reused by mistake
+          $env:BTL_VERSION = "2.0.0-alpha.2." + (Get-Date).ToUniversalTime().ToString("yyMMdd.HHmm")
           cargo build --release -p launcher-ui --bin launcher
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
           cargo build --release -p launcher --bin launcher-waiter --bin launcher-cli --example fake_tool_exe

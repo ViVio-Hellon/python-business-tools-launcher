@@ -11,6 +11,11 @@ on:
       - ".github/workflows/deploy-e2e.yml"
   workflow_dispatch:
 
+# only the newest commit matters
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   deploy:
     runs-on: windows-latest

@@ -11,6 +11,11 @@ on:
       - ".github/workflows/ui-e2e.yml"
   workflow_dispatch:
 
+# only the newest commit matters
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   e2e:
     runs-on: windows-latest

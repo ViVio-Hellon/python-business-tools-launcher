@@ -33,7 +33,12 @@ pub mod webview2;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// 配る一式を作るとき (Actions) は、作るたびに違う版になるように BTL_VERSION で決める (例: 2.0.0-alpha.2.270101.0437)。
+/// 同じ版の名前のまま中身だけ変わると、共有に前に置いた版がそのまま使われてしまう
+pub const VERSION: &str = match option_env!("BTL_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 #[derive(Debug)]
 pub enum Error {

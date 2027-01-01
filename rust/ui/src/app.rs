@@ -23,7 +23,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, Vec
 use crate::settings_ctl;
 use crate::{native, screen, BarTool, BarWindow, MessageWindow, PasswordWindow, ProgressWindow, Step};
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = launcher::VERSION;
 /// 知らせ・確かめを出さない (bat に --quiet を付けたとき。自動の試験だけで使う)
 pub static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub const NAME: &str = "業務ツール統合ランチャー";
