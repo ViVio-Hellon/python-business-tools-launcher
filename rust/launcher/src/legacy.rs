@@ -4,7 +4,12 @@
 //!   1. ツールの入口 `launcher_check.bat` (または `launcher.json` の `check` / `check_url`) があれば、それだけで決める
 //!      終了コード 0 = 使える / 2 = 準備中 / それ以外 = 動いていない。最後の1行に URL があればそれを使う
 //!   2. 無ければ `/api/health` (アプリIDが合い、`ready` が偽でなければ使える)
-//!   3. アプリの窓 (`ui_mode = app`) で health が無ければ、起動したプロセス (起動時刻で確かめる) が生きているか
+//!      `/api/health` の無い Web のツール (アプリIDの書かれた設定も入口も無い) は、そのツールのフォルダーから起動した
+//!      プロセスがポートで待ち受けているか (Python 版 `confirms_by_port`)。
+//!      応答が無くても、ツールが自分の窓を出していれば動いている
+//!   3. どちらも無いツール (窓のアプリなど) は、起動したプロセス (起動時刻で確かめる) が生きているか。
+//!      起動ファイル (Start.vbs・start.bat) はツールを起こしてすぐ終わるので、ツールのフォルダーから起動した
+//!      プロセスを探して覚える (Python 版 `desktop.related_pids` と同じ決まり)
 //!
 //! 停止 (Python 版 `process_manager._stop_chain`):
 //!   1. ツールの入口 `launcher_stop.bat` があれば、それに任せる (連携契約 v1 §6 の順番: 止める → 0 なら画面を閉じる)
@@ -102,6 +107,8 @@ pub struct Check {
     pub code: Option<i32>,
     pub url: String,
     pub pid: u32,
+    /// 画面は、ツール自身の窓 (応答ではなく窓で確かめた)。ランチャーはブラウザーを開かない
+    pub window: bool,
 }
 
 impl Check {
@@ -180,7 +187,7 @@ pub fn health_url(tool: &Tool) -> String {
 
 /// `/api/health` に聞く
 pub fn probe_health(url: &str, app_id: &str) -> Check {
-    let mut c = Check { state: State::Stopped, note: String::new(), code: None, url: String::new(), pid: 0 };
+    let mut c = Check { state: State::Stopped, note: String::new(), code: None, url: String::new(), pid: 0, window: false };
     match http::get(url, Duration::from_secs(3)) {
         Ok(r) if r.status == 200 => match serde_json::from_str::<Value>(&r.body) {
             Ok(Value::Object(m)) => {
@@ -222,20 +229,79 @@ pub fn check(tool: &Tool, record: Option<&Running>) -> Check {
             Some(2) => State::Starting,
             Some(_) => State::Stopped,
         };
-        return Check { state, url: local_url_in(&note), note, code, pid: 0 };
+        return Check { state, url: local_url_in(&note), note, code, pid: 0, window: false };
     }
     if let Some(url) = &entries.check_url {
         return probe_health(url, &tool.app_id);
     }
+    if confirms_by_port(tool, &entries) {
+        return by_process(process::port_server_in(&entries.folder, tool.port).map(|i| i.pid));
+    }
     let url = health_url(tool);
     if !url.is_empty() {
-        return probe_health(&url, &tool.app_id);
+        let c = probe_health(&url, &tool.app_id);
+        // 応答が無くても、起動したツールが自分の窓を出している (ポートを使わない窓の版を起こす Start.vbs など)
+        let window = record.map(identities).unwrap_or_default().into_iter().find(|i| i.still_same() && !process::is_shell(&i.exe) && process::has_own_window(i.pid));
+        return match window {
+            Some(w) if c.state == State::Stopped => Check { window: true, ..by_process(Some(w.pid)) },
+            _ => c,
+        };
     }
-    // アプリの窓で health が無い: 起動したプロセスが同じまま生きているか
-    let alive = record
-        .map(|r| r.launch_pid != 0 && Identity { pid: r.launch_pid, started: r.launch_started, exe: r.launch_exe.clone().into() }.still_same())
-        .unwrap_or(false);
-    Check { state: if alive { State::Ready } else { State::Stopped }, note: String::new(), code: None, url: String::new(), pid: 0 }
+    // 確かめる口が無い: 起動したプロセスが同じまま生きているか
+    by_process(record_alive(record).then_some(0))
+}
+
+fn by_process(pid: Option<u32>) -> Check {
+    Check { state: if pid.is_some() { State::Ready } else { State::Stopped }, note: String::new(), code: None, url: String::new(), pid: pid.unwrap_or(0), window: false }
+}
+
+/// `/api/health` の無い Web のツールか。入口も、アプリIDの書かれた設定も無い (アプリIDを照らし合わせられない)
+fn confirms_by_port(tool: &Tool, entries: &Entries) -> bool {
+    if tool.port <= 0 || tool.ui_mode == "app" || !tool.health_url_override.trim().is_empty() || entries.has_check() || entries.stop.is_some()
+        || tool.start_command.trim().trim_matches('"').to_lowercase().ends_with(".exe") {
+        return false;
+    }
+    !["app.json", "app_config.json", "settings.json"].iter().any(|n| {
+        std::fs::read_to_string(entries.folder.join("config").join(n)).ok()
+            .and_then(|s| serde_json::from_str::<Value>(s.trim_start_matches('\u{feff}')).ok())
+            .is_some_and(|v| v.get("app_id").and_then(Value::as_str).is_some_and(|i| !i.trim().is_empty()))
+    })
+}
+
+/// 確かめる口 (入口・health) の無いツールか。プロセスで見る
+fn by_process_only(tool: &Tool) -> bool {
+    health_url(tool).is_empty() && !Entries::find(tool).has_check()
+}
+
+/// そのツールのフォルダーから起動したプロセス。**このツールだけのフォルダーと言えるときだけ** (ほかのツールや
+/// ランチャーのフォルダーと重なる・広すぎるなら空。取り違えて止めないため)
+fn own_processes(p: &Placement, tool: &Tool) -> Vec<Identity> {
+    let n = |x: &Path| crate::fleet::normalize(&x.to_string_lossy());
+    let folder = Entries::find(tool).folder;
+    let mine = n(&folder);
+    if mine.is_empty() || (n(&p.home) + "/").starts_with(&(mine.clone() + "/")) {
+        return vec![];
+    }
+    let Ok(all) = crate::settings::Settings::open(&p.settings_db()).and_then(|s| s.all_tools(true)) else { return vec![] };
+    let shared = all.iter().filter(|t| t.app_id != tool.app_id && !t.start_command.trim().is_empty()).any(|t| {
+        let other = n(&Entries::find(t).folder);
+        !other.is_empty() && ((other.clone() + "/").starts_with(&(mine.clone() + "/")) || (mine.clone() + "/").starts_with(&(other + "/")))
+    });
+    if shared { vec![] } else { process::in_folder(&folder) }
+}
+
+/// 窓の出ているツール本体 (起動ファイルを動かす wscript・cmd は除く)。Windows 以外 (試験) は窓を見ない
+fn with_window(ids: &[Identity]) -> Option<&Identity> {
+    ids.iter().filter(|i| !process::is_shell(&i.exe)).find(|i| !cfg!(windows) || process::has_own_window(i.pid))
+}
+
+/// 動いているか。確かめる口の無いツールは、記録に無くても、フォルダーから起動した窓があれば動いている
+pub fn running(p: &Placement, tool: &Tool, record: Option<&Running>) -> Check {
+    let c = check(tool, record);
+    if c.alive() || !by_process_only(tool) {
+        return c;
+    }
+    by_process(with_window(&own_processes(p, tool)).map(|i| i.pid))
 }
 
 pub fn tool_output_log(p: &Placement, app_id: &str) -> PathBuf {
@@ -258,7 +324,7 @@ pub struct StartOutcome {
 pub fn start(p: &Placement, t: &Trace, tool: &Tool, timeout: Duration) -> Result<StartOutcome> {
     let began = Instant::now();
     let records = runstate::read_all(&p.running_state());
-    let before = check(tool, records.get(&tool.app_id));
+    let before = running(p, tool, records.get(&tool.app_id));
     if before.alive() {
         let rec = record_for(tool, &before, None, records.get(&tool.app_id));
         runstate::put(&p.running_state(), rec.clone())?;
@@ -281,6 +347,10 @@ pub fn start(p: &Placement, t: &Trace, tool: &Tool, timeout: Duration) -> Result
     };
     let launch = Identity::of(child.id());
     let mut exited: Option<i32> = None;
+    let only_process = by_process_only(tool);
+    // 入口のあるツールは、入口の答えだけで決める (推測しない)
+    let look_at_windows = !Entries::find(tool).has_check();
+    let mut seen: Option<(Identity, Instant)> = None;
     loop {
         if exited.is_none() {
             if let Ok(Some(status)) = child.try_wait() {
@@ -304,19 +374,45 @@ pub fn start(p: &Placement, t: &Trace, tool: &Tool, timeout: Duration) -> Result
                 return Ok(fail(began, &msg));
             }
         }
-        // health の無いアプリの窓: 起動したプロセスが少し生きていれば「起動した」
-        if health_url(tool).is_empty() && !Entries::find(tool).has_check() && exited.is_none() && began.elapsed() > Duration::from_secs(2) {
-            let rec = record_for(tool, &now, launch.as_ref(), None);
-            runstate::put(&p.running_state(), rec.clone())?;
-            return Ok(StartOutcome { ok: true, adopted: false, pid: rec.pid, launch_pid: rec.launch_pid, url: String::new(), message: "起動しました (窓とプロセスで確かめた)".into(), elapsed: began.elapsed().as_secs_f64() });
+        // 本体が自分の窓を出したら「起動した」。確かめる口の無いツールは、本体がしばらく生きていればよい
+        if look_at_windows {
+            let mut ids: Vec<Identity> = launch.iter().cloned().chain(launch.iter().flat_map(|l| process::own_descendants(l.pid, &Entries::find(tool).folder))).collect();
+            ids.extend(own_processes(p, tool));
+            ids.retain(|i| !process::is_shell(&i.exe) && i.still_same());
+            ids.sort_by_key(|i| i.started);
+            let window = with_window(&ids).filter(|_| cfg!(windows)).cloned();
+            let (body, sure) = match (window, seen.take()) {
+                (Some(w), _) => (Some(w), true),
+                _ if !only_process => (None, false),
+                (None, Some((i, at))) if i.still_same() => {
+                    // EXE を直接起動したなら 2 秒。起動ファイルを挟むなら、窓が出るまでもう少し待つ
+                    let wait = if cfg!(windows) && launch.as_ref() != Some(&i) { 10 } else { 2 };
+                    let sure = at.elapsed() > Duration::from_secs(wait);
+                    seen = Some((i.clone(), at));
+                    (Some(i), sure)
+                }
+                _ => {
+                    seen = ids.first().map(|i| (i.clone(), Instant::now()));
+                    (None, false)
+                }
+            };
+            if let (Some(body), true) = (body, sure) {
+                let rec = record_for(tool, &Check { window: true, ..by_process(Some(body.pid)) }, launch.as_ref(), None);
+                runstate::put(&p.running_state(), rec.clone())?;
+                let elapsed = began.elapsed().as_secs_f64();
+                t.event(&Event { kind: "起動".into(), result: trace::OK.into(), tool_name: tool.display_name.clone(), app_id: tool.app_id.clone(),
+                                 pid: rec.pid, elapsed: Some(elapsed), ..Default::default() });
+                return Ok(StartOutcome { ok: true, adopted: false, pid: rec.pid, launch_pid: rec.launch_pid, url: String::new(), message: "起動しました (窓とプロセスで確かめた)".into(), elapsed });
+            }
         }
         if began.elapsed() >= timeout {
-            // 起動できなかったプロセスを放置しない (起動したプロセスと子だけ。確かめてから)
+            // 起動できなかったプロセスを放置しない (起動したプロセスと子、起動ファイルが起こした本体だけ。確かめてから)
             if let Some(id) = &launch {
-                for d in process::descendants(id.pid) {
-                    if let Some(i) = Identity::of(d) {
-                        process::terminate_verified(&i);
-                    }
+                for o in own_processes(p, tool).iter().filter(|o| o.started >= id.started) {
+                    process::terminate_verified(o);
+                }
+                for d in process::own_descendants(id.pid, &Entries::find(tool).folder) {
+                    process::terminate_verified(&d);
                 }
                 process::terminate_verified(id);
             }
@@ -342,7 +438,7 @@ fn record_for(tool: &Tool, c: &Check, launch: Option<&Identity>, old: Option<&Ru
     r.display_name = tool.display_name.clone();
     r.port = tool.port;
     r.health_url = health_url(tool);
-    r.url = if !c.url.is_empty() { c.url.clone() } else if tool.port > 0 { format!("http://127.0.0.1:{}/", tool.port) } else { String::new() };
+    r.url = if !c.url.is_empty() { c.url.clone() } else if tool.port > 0 && !c.window { format!("http://127.0.0.1:{}/", tool.port) } else { String::new() };
     r.app_root = Entries::find(tool).folder.to_string_lossy().into_owned();
     r.start_command = tool.start_command.clone();
     r.work_dir = tool.work_dir.clone();
@@ -351,6 +447,7 @@ fn record_for(tool: &Tool, c: &Check, launch: Option<&Identity>, old: Option<&Ru
     r.ui_mode = if tool.ui_mode.is_empty() { "browser".into() } else { tool.ui_mode.clone() };
     r.confirmed = c.state == State::Ready;
     r.contract = "legacy".into();
+    r.by_port = confirms_by_port(tool, &Entries::find(tool));
     if r.started_at == 0.0 {
         r.started_at = runstate::now_epoch();
     }
@@ -386,7 +483,14 @@ pub struct StopOutcome {
 /// 止める (順番は先頭のコメント)。`force` は利用者が強制終了を選んだとき
 pub fn stop(p: &Placement, t: &Trace, tool: &Tool, force: bool) -> Result<StopOutcome> {
     let records = runstate::read_all(&p.running_state());
-    let record = records.get(&tool.app_id).cloned();
+    let mut record = records.get(&tool.app_id).cloned();
+    if !record_alive(record.as_ref()) && by_process_only(tool) {
+        // 記録が無い・古い: フォルダーから起動した窓を、このツールとして止める
+        let now = running(p, tool, None);
+        if now.alive() {
+            record = Some(record_for(tool, &now, None, None));
+        }
+    }
     let entries = Entries::find(tool);
     let mut out = StopOutcome::default();
     let force_args: Vec<String> = if force { vec!["--force".into()] } else { vec![] };
@@ -418,6 +522,9 @@ pub fn stop(p: &Placement, t: &Trace, tool: &Tool, force: bool) -> Result<StopOu
     };
     if tool.ui_mode == "app" && matches!(tool.stop_method.as_str(), "" | "auto") {
         attempts.insert(0, "close_window");
+    } else if matches!(tool.stop_method.as_str(), "" | "auto") && record.as_ref().is_some_and(|r| r.url.is_empty() && !process::is_shell(Path::new(&r.pid_exe)) && process::has_own_window(r.pid)) {
+        // 自分の窓を出して動いている: まず × と同じように閉じる
+        attempts.insert(attempts.len() - 1, "close_window");
     }
     if !check(tool, record.as_ref()).alive() && !record_alive(record.as_ref()) {
         out.stopped = true;
@@ -475,7 +582,13 @@ pub fn stop(p: &Placement, t: &Trace, tool: &Tool, force: bool) -> Result<StopOu
             }
             "close_window" => {
                 if let Some(r) = &record {
-                    if process::close_windows(r.launch_pid) && wait_stopped(tool, record.as_ref(), Duration::from_secs(10)) {
+                    let mut asked = false;
+                    for id in identities(r).iter().filter(|i| i.still_same()) {
+                        for pid in std::iter::once(id.pid).chain(process::own_descendants(id.pid, &entries.folder).iter().map(|i| i.pid)) {
+                            asked |= process::close_windows(pid);
+                        }
+                    }
+                    if asked && wait_stopped(tool, record.as_ref(), Duration::from_secs(10)) {
                         out = StopOutcome { stopped: true, refused: false, method: "close_window".into(), message: "正常に終了しました".into() };
                         break;
                     }
@@ -486,10 +599,8 @@ pub fn stop(p: &Placement, t: &Trace, tool: &Tool, force: bool) -> Result<StopOu
                 if let Some(r) = &record {
                     let mut ok = false;
                     for id in identities(r) {
-                        for d in process::descendants(id.pid) {
-                            if let Some(i) = Identity::of(d) {
-                                process::terminate_verified(&i);
-                            }
+                        for d in process::own_descendants(id.pid, &entries.folder) {
+                            process::terminate_verified(&d);
                         }
                         ok |= process::terminate_verified(&id);
                     }
@@ -582,7 +693,7 @@ pub fn adopt(p: &Placement, tools: &[Tool]) -> Result<Vec<Adopted>> {
     let checks: Vec<(Tool, Check)> = std::thread::scope(|sc| {
         let handles: Vec<_> = tools.iter().map(|tool| {
             let rec = records.get(&tool.app_id).cloned();
-            sc.spawn(move || (tool.clone(), check(tool, rec.as_ref())))
+            sc.spawn(move || (tool.clone(), running(p, tool, rec.as_ref())))
         }).collect();
         handles.into_iter().filter_map(|h| h.join().ok()).collect()
     });

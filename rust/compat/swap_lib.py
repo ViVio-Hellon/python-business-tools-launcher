@@ -107,6 +107,15 @@ class PC:
         except (IndexError, ValueError):
             return {"error": (p.stderr.decode("utf-8", "replace") or text)[-400:]}
 
+    def idle(self, tool: str, limit: int = 90) -> float:
+        """起動した直後の処理 (マスタの読込など) が終わって、止めてよくなる (--status が 0) まで待つ。かかった秒"""
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < limit:
+            if self.call("status", tool).get("code") in (0, None):
+                break
+            time.sleep(1)
+        return time.monotonic() - t0
+
     # ---- 設定DB (読むだけ)
     def rows(self) -> dict[str, dict]:
         uri = "file:" + (self.local / "data" / "launcher.db").as_posix().replace("?", "%3f").replace("#", "%23") + "?mode=ro"

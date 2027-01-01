@@ -28,10 +28,14 @@ jobs:
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
+      old: ${{ steps.m.outputs.old }}
     steps:
       - uses: actions/checkout@v4
       - id: m
-        run: python3 rust/compat/tool_dist.py matrix | tee -a "$GITHUB_OUTPUT"
+        run: |
+          set -o pipefail
+          python3 rust/compat/tool_dist.py matrix | tee -a "$GITHUB_OUTPUT"
+          python3 rust/compat/tool_dist.py matrix old | tee -a "$GITHUB_OUTPUT"
 
   tool:
     needs: list
@@ -73,6 +77,41 @@ jobs:
           name: zip-${{ matrix.tool.name }}-${{ matrix.tool.kind }}
           path: zips/
           retention-days: 5
+          if-no-files-found: error
+
+  # the versions used today that are already an exe (the exe is not in the repository)
+  old:
+    needs: list
+    name: today's exe (${{ matrix.tool.name }})
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.list.outputs.old) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ViVio-Hellon/${{ matrix.tool.name }}
+          ref: ${{ matrix.tool.old }}
+          path: tool
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tool/${{ matrix.tool.dir }}
+          shared-key: tool-${{ matrix.tool.name }}-old
+      - name: Build the exe
+        working-directory: tool/${{ matrix.tool.dir }}
+        run: |
+          cargo build --release ${{ matrix.tool.args }}
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oldexe-${{ matrix.tool.name }}
+          path: tool/${{ matrix.tool.exe }}
+          retention-days: 2
           if-no-files-found: error
 
   launcher:
@@ -156,7 +195,7 @@ jobs:
           retention-days: 5
 
   site:
-    needs: [tool, launcher]
+    needs: [tool, old, launcher]
     name: site kit, all tools - switch, start, stop, back
     runs-on: windows-latest
     timeout-minutes: 120
@@ -183,9 +222,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the kit is not complete" }
           python rust/compat/kit_list.py list.txt kit
           if ($LASTEXITCODE -ne 0) { throw "kit list failed" }
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: oldexe-*
+          path: oldexe
       - name: Get the versions used today (the old tools)
         run: |
-          python rust/compat/old_tools.py "$env:RUNNER_TEMP/old" info
+          Get-ChildItem oldexe -Directory | Rename-Item -NewName { $_.Name -replace "^oldexe-", "" }
+          python rust/compat/old_tools.py "$env:RUNNER_TEMP/old" info oldexe
           if ($LASTEXITCODE -ne 0) { throw "old tools failed" }
       - name: Go through the whole procedure with every tool
         timeout-minutes: 100

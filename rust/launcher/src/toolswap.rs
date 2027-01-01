@@ -542,7 +542,7 @@ pub fn is_running(p: &Placement, tool: &Tool) -> bool {
         return matches!(contract::status(&Spec::from_tool(tool)).code, Some(0) | Some(2));
     }
     let rec = runstate::read_all(&p.running_state()).remove(&tool.app_id);
-    legacy::check(tool, rec.as_ref()).alive()
+    legacy::running(p, tool, rec.as_ref()).alive()
 }
 
 /// いまのツールを止める (強制はしない)。処理中で断られたら、その理由

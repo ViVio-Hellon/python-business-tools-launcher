@@ -1,6 +1,6 @@
 """本物のツールの「配る zip」を作る (Actions の tools-e2e)。ツールのリポジトリは変えず、そのツール自身の決まり (配る形) で並べる。
 
-    python tool_dist.py matrix [kit|life|life-switching]       作るツールの一覧を GitHub Actions の matrix の JSON で出す
+    python tool_dist.py matrix [kit|life|life-switching|old]   作るツールの一覧を GitHub Actions の matrix の JSON で出す
     python tool_dist.py make <名前> <ソース> <zip を置く所> [rust-only]    配るフォルダーを作り、確かめて zip にする
     python tool_dist.py check <zip の置き場> <JSON の置き場>   全部そろっているか (欠けていたら失敗)。一覧の表を出す
 
@@ -40,7 +40,11 @@ def heads(name: str) -> str | None:
 
 
 def matrix(what: str = "kit") -> None:
-    """kit: 現場用の一式に入れるもの / life: 裏・最小化・閉じるの試験 (全部) / life-switching: そのうち切り替え中の4本だけ"""
+    """kit: 現場用の一式に入れるもの / life: 裏・最小化・閉じるの試験 (全部) / life-switching: そのうち切り替え中の4本だけ
+    / old: 前の版も EXE のツール (通し試験で「いまのツール」として動かす EXE を、その版から作る)"""
+    if what == "old":
+        print("old=" + json.dumps({"tool": [{k: t[k] for k in ("name", "dir", "args", "exe", "old")} for t in LIST if t.get("old_exe")]}))
+        return
     out = []
     for t in LIST:
         if what == "life-switching" and not t.get("switching"):

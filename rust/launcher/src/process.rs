@@ -217,6 +217,19 @@ pub fn has_window_in_tree(root: u32) -> bool {
     }
 }
 
+/// そのプロセス**自身**が、見えている窓を出しているか (子が開いたブラウザーの窓は数えない)
+pub fn has_own_window(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        pid != 0 && win::any_visible_window(&[pid])
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
 /// 子孫 (子・孫…)。親の番号から辿る
 pub fn descendants(root: u32) -> Vec<u32> {
     let table = parent_table();
@@ -233,7 +246,116 @@ pub fn descendants(root: u32) -> Vec<u32> {
     found
 }
 
+// ---- ツールのフォルダーから起動したプロセス (Python 版 `launcher/desktop.py` の processes_in_folder と同じ決まり)
+fn norm(path: &str) -> String {
+    path.trim().trim_matches('"').replace('\\', "/").trim_end_matches('/').to_lowercase()
+}
+
+fn stem(exe: &Path) -> String {
+    let name = exe.to_string_lossy().replace('\\', "/").rsplit('/').next().unwrap_or("").to_lowercase();
+    name.strip_suffix(".exe").unwrap_or(&name).trim_end_matches(|c: char| c.is_ascii_digit() || c == '.').to_string()
+}
+
+/// 起動ファイルを動かすだけのもの。これの窓 (「Python が見つかりません」など) は、ツールの窓ではない
+pub fn is_shell(exe: &Path) -> bool {
+    matches!(stem(exe).as_str(), "cmd" | "wscript" | "cscript" | "conhost" | "sh" | "bash" | "dash")
+}
+
+/// コマンドラインでフォルダーのものと見てよい、スクリプトを動かす実行ファイル。これ以外はコマンドラインでは見ない
+/// (メモ帳でツールの設定を開いているだけのものを、ツールとして扱わないため)
+fn is_script_host(exe: &Path) -> bool {
+    is_shell(exe) || matches!(stem(exe).as_str(), "python" | "pythonw" | "py" | "pyw" | "node" | "java" | "javaw")
+}
+
+/// 「このフォルダーから起動したプロセス = そのツール」と言える場所か。広すぎる所 (ドライブの直下・Windows・
+/// Program Files・利用者のフォルダーの直下など) は使わない。緩めると、無関係なプロセスを止めてしまう
+pub fn folder_is_specific(folder: &Path) -> bool {
+    let text = norm(&folder.to_string_lossy());
+    if text.split('/').filter(|p| !p.is_empty()).count() < 3 {
+        return false;
+    }
+    let mut broad: Vec<String> = ["WINDIR", "SYSTEMROOT", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "PROGRAMDATA", "LOCALAPPDATA",
+                                  "APPDATA", "USERPROFILE", "HOME", "PUBLIC", "TEMP", "TMP"].iter().filter_map(|n| std::env::var(n).ok()).collect();
+    for home in [std::env::var("USERPROFILE"), std::env::var("HOME")].into_iter().flatten() {
+        broad.extend(["Desktop", "Documents", "Downloads", "OneDrive"].iter().map(|n| format!("{home}/{n}")));
+    }
+    broad.extend(["/usr/local/bin", "/usr/local/lib"].map(String::from));
+    !broad.iter().any(|b| norm(b) == text)
+}
+
+/// そのプロセスは、フォルダーの中のものか (実行ファイルが中か、スクリプトを動かす実行ファイルで、コマンドラインが中を指す)
+fn is_from(id: &Identity, wanted: &str) -> bool {
+    norm(&id.exe.to_string_lossy()).starts_with(wanted) || (is_script_host(&id.exe) && (norm(&command_line(id.pid)) + "/").contains(wanted))
+}
+
+/// ツールが起こした子孫のうち、ツールの一部 (実行ファイルがツールのフォルダーの中・スクリプトを動かすもの)。
+/// ツールが開いた**利用者のブラウザーや Excel は入れない** (ツールを止めるときに巻き込まないため)
+pub fn own_descendants(root: u32, folder: &Path) -> Vec<Identity> {
+    let wanted = norm(&folder.to_string_lossy()) + "/";
+    descendants(root).into_iter().filter_map(Identity::of)
+        .filter(|i| is_script_host(&i.exe) || (wanted.len() > 1 && norm(&i.exe.to_string_lossy()).starts_with(&wanted))).collect()
+}
+
+/// そのポートで待ち受けている、**そのフォルダーから起動した**プロセス。ほかのアプリが同じポートを使っていても取り違えない
+pub fn port_server_in(folder: &Path, port: i64) -> Option<Identity> {
+    if port <= 0 || !folder_is_specific(folder) {
+        return None;
+    }
+    let wanted = norm(&folder.to_string_lossy()) + "/";
+    port_owners(port as u16).into_iter().filter_map(Identity::of).find(|id| is_from(id, &wanted))
+}
+
+/// そのフォルダーから起動したプロセス (古い順)。実行ファイルがフォルダーの中か、スクリプトを動かす実行ファイルで
+/// コマンドラインがフォルダーの中を指すもの。自分と、自分を起動した親・祖先は入れない
+pub fn in_folder(folder: &Path) -> Vec<Identity> {
+    if !folder_is_specific(folder) {
+        return vec![];
+    }
+    let wanted = norm(&folder.to_string_lossy()) + "/";
+    let mut keep_out = vec![std::process::id()];
+    let table = parent_table();
+    while let Some((_, parent, _)) = table.iter().find(|(c, _, _)| c == keep_out.last().unwrap()) {
+        if keep_out.contains(parent) { break; }
+        keep_out.push(*parent);
+    }
+    let mut found: Vec<Identity> = all_pids().into_iter().filter(|p| *p > 4 && !keep_out.contains(p))
+        .filter_map(Identity::of).filter(|id| is_from(id, &wanted)).collect();
+    found.sort_by_key(|i| i.started);
+    found
+}
+
 // ---------------------------------------------------------------------------
+#[cfg(unix)]
+fn all_pids() -> Vec<u32> {
+    std::fs::read_dir("/proc").map(|d| d.flatten().filter_map(|e| e.file_name().to_string_lossy().parse().ok()).collect()).unwrap_or_default()
+}
+
+/// 待ち受けているプロセス (`/proc/net/tcp` の LISTEN と、その持ち主)
+#[cfg(unix)]
+fn port_owners(port: u16) -> Vec<u32> {
+    let mut nodes = Vec::new();
+    for name in ["tcp", "tcp6"] {
+        for line in std::fs::read_to_string(format!("/proc/net/{name}")).unwrap_or_default().lines().skip(1) {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            if f.len() > 9 && f[3] == "0A" && f[1].ends_with(&format!(":{port:04X}")) {
+                nodes.push(format!("socket:[{}]", f[9]));
+            }
+        }
+    }
+    if nodes.is_empty() {
+        return vec![];
+    }
+    all_pids().into_iter().filter(|p| {
+        std::fs::read_dir(format!("/proc/{p}/fd")).map(|d| d.flatten()
+            .any(|e| std::fs::read_link(e.path()).is_ok_and(|l| nodes.iter().any(|n| l.as_os_str() == n.as_str())))).unwrap_or(false)
+    }).collect()
+}
+
+#[cfg(unix)]
+fn command_line(pid: u32) -> String {
+    std::fs::read(format!("/proc/{pid}/cmdline")).map(|b| String::from_utf8_lossy(&b).replace('\0', " ")).unwrap_or_default()
+}
+
 #[cfg(unix)]
 fn started_at(pid: u32) -> Option<u64> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
@@ -392,7 +514,62 @@ mod win {
         !search.found.is_empty()
     }
 
-    pub fn parent_table() -> Vec<(u32, u32, u64)> {
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn NtQueryInformationProcess(process: *mut std::ffi::c_void, class: u32, info: *mut std::ffi::c_void, len: u32, used: *mut u32) -> i32;
+    }
+
+    /// コマンドライン (Windows 8.1 以降)。取れなければ空。wmic・PowerShell を使わないので、それらを禁じている PC でも取れる
+    pub fn command_line(pid: u32) -> String {
+        const COMMAND_LINE_INFORMATION: u32 = 60;
+        let Some(h) = open(pid, PROCESS_QUERY_LIMITED_INFORMATION) else { return String::new() };
+        // 先頭に UNICODE_STRING (長さ u16・上限 u16・文字の場所) があり、その後ろに文字が続く
+        let mut buf = vec![0u64; 8200];
+        let bytes = (buf.len() * 8) as u32;
+        let mut used = 0u32;
+        let status = unsafe { NtQueryInformationProcess(h.0, COMMAND_LINE_INFORMATION, buf.as_mut_ptr().cast(), bytes, &mut used) };
+        unsafe {
+            let _ = CloseHandle(h);
+        }
+        if status != 0 {
+            return String::new();
+        }
+        let len = (buf[0] & 0xffff) as usize / 2;
+        let (at, base) = (buf[1] as usize, buf.as_ptr() as usize);
+        if at < base || at + len * 2 > base + bytes as usize {
+            return String::new();
+        }
+        String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(at as *const u16, len) })
+    }
+
+    #[link(name = "iphlpapi", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn GetExtendedTcpTable(table: *mut u32, size: *mut u32, order: i32, family: u32, class: u32, reserved: u32) -> u32;
+    }
+
+    /// そのポートで待ち受けているプロセス (IPv4・IPv6)
+    pub fn port_owners(port: u16) -> Vec<u32> {
+        const LISTENER: u32 = 3; // TCP_TABLE_OWNER_PID_LISTENER
+        let mut found = Vec::new();
+        // (アドレスの種類, 1行の長さ, ポートの位置, PID の位置)。長さと位置は u32 の数
+        for (family, row, port_at, pid_at) in [(2u32, 6usize, 2usize, 5usize), (23, 14, 5, 13)] {
+            let mut size = 0u32;
+            unsafe { GetExtendedTcpTable(std::ptr::null_mut(), &mut size, 0, family, LISTENER, 0) };
+            let mut buf = vec![0u32; size as usize / 4 + 1024];
+            size = (buf.len() * 4) as u32;
+            if unsafe { GetExtendedTcpTable(buf.as_mut_ptr(), &mut size, 0, family, LISTENER, 0) } != 0 {
+                continue;
+            }
+            for r in buf[1..].chunks_exact(row).take(buf[0] as usize) {
+                if u16::from_be((r[port_at] & 0xffff) as u16) == port {
+                    found.push(r[pid_at]);
+                }
+            }
+        }
+        found
+    }
+
+    fn snapshot() -> Vec<(u32, u32, u64)> {
         let mut out = Vec::new();
         unsafe {
             let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
@@ -407,6 +584,15 @@ mod win {
             }
             let _ = CloseHandle(snap);
         }
+        out
+    }
+
+    pub fn all_pids() -> Vec<u32> {
+        snapshot().into_iter().map(|(p, _, _)| p).collect()
+    }
+
+    pub fn parent_table() -> Vec<(u32, u32, u64)> {
+        let out = snapshot();
         // 親の番号は使い回されるので、子が親より後に起動したものだけを親子とみなす
         let times: std::collections::HashMap<u32, u64> =
             out.iter().filter_map(|(p, _, _)| started_at(*p).map(|t| (*p, t))).collect();
@@ -437,6 +623,18 @@ fn terminate(pid: u32) -> bool {
 #[cfg(windows)]
 fn parent_table() -> Vec<(u32, u32, u64)> {
     win::parent_table()
+}
+#[cfg(windows)]
+fn all_pids() -> Vec<u32> {
+    win::all_pids()
+}
+#[cfg(windows)]
+fn port_owners(port: u16) -> Vec<u32> {
+    win::port_owners(port)
+}
+#[cfg(windows)]
+fn command_line(pid: u32) -> String {
+    win::command_line(pid)
 }
 
 #[cfg(test)]

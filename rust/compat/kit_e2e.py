@@ -20,6 +20,18 @@ KIT, INFO, CLI, OLD, WORK, OUT = (Path(a).resolve() for a in sys.argv[1:7])
 LIST = json.loads((Path(__file__).resolve().parent / "tool_list.json").read_text(encoding="utf-8"))
 
 
+def start_stop(p: PC, tool: str) -> tuple[dict, dict, float]:
+    """起動 → 起動直後の処理が終わるのを待つ → 止める。止められなければ、あとの試験の邪魔をしないように片付ける (結果は失敗のまま)"""
+    st = p.call("start", tool, "--timeout", "120")
+    if not (st.get("ok") or st.get("still_running")):
+        return st, {}, 0
+    wait = p.idle(tool)
+    st2 = p.call("stop", tool)
+    if not st2.get("stopped"):
+        print("   片付け:", p.call("stop", tool, "--force"), flush=True)
+    return st, st2, wait
+
+
 def main() -> int:
     r = Result(OUT)
     zips = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(INFO.glob("*.json"))]
@@ -32,7 +44,7 @@ def main() -> int:
     master = WORK / "マスタ 置き場" / "ツール管理マスタ.sqlite3"
     start = {t["name"]: next((p for p in (tools_dir / t["name"] / n for n in ("Start.vbs", "start.bat")) if p.is_file()), None) for t in want}
     r.ok("前の版の起動ファイルが全部ある", all(start.values()), str(start))
-    make_master(share, master, [{"name": t["label"], "start": str(start[t["name"]])} for t in want])
+    make_master(share, master, [{"name": t["label"], "start": str(start[t["name"]]), "port": t.get("old_port")} for t in want])
     p1, p2 = (PC(share, WORK / f"pc{i} ローカル", f"PC-00{i}", CLI, KIT) for i in (1, 2))
     for p in (p1, p2):
         p.python_sync(master)
@@ -63,10 +75,9 @@ def main() -> int:
         if code != 0:
             continue
         done.append((rid, name))
-        st = p1.call("start", rid, "--timeout", "120")
-        st2 = p1.call("stop", rid)
+        st, st2, wait = start_stop(p1, rid)
         r.ok(f"{name}: 起動・停止", st.get("ok") and st2.get("stopped"), f"{st} {st2}")
-        print(f"   ({time.monotonic() - t0:.0f}秒)", flush=True)
+        print(f"   ({time.monotonic() - t0:.0f}秒。起動してから止められるまで {wait:.0f}秒)", flush=True)
     for t in want:
         r.ok(f"{t['label']}: 前の版のフォルダーは変わらない", tree(tools_dir / t["name"]) == hashes[t["name"]])
     r.ok("共有のマスタは変わらない", file_hash(master) == master0)
@@ -74,6 +85,8 @@ def main() -> int:
     ids = list(dict.fromkeys(i for i, _ in done))
     r.ok("ランチャーを起動し直しても、全部が新しい版のまま", p1.start_launcher() and all(p1.rows()[i]["contract"] == "1" for i in ids) and len(ids) == len(want))
     started = {i: p1.call("start", i, "--timeout", "150") for i in ids}
+    for i in ids:
+        p1.idle(i)
     r.ok("全部を同時に起動", all(s.get("ok") for s in started.values()), str({k: v for k, v in started.items() if not v.get("ok")}))
     first = ids[0]
     p1.call("stop", first)
@@ -96,14 +109,13 @@ def main() -> int:
     r.ok("新しいランチャーにした2台目は、全部が新しい版", code == 0 and all(p2.rows()[i]["contract"] == "1" for i in ids))
     bad = []
     for i in ids:
-        st = p2.call("start", i, "--timeout", "120")
-        st2 = p2.call("stop", i)
+        st, st2, _ = start_stop(p2, i)
         if not (st.get("ok") and st2.get("stopped")):
             bad.append((i, st, st2))
     r.ok("2台目で、全部を起動・停止", not bad, str(bad))
     code, text = 0, ""
-    for i in ids:
-        c, x = p1.bat(UNSPREAD, "--choose", i)
+    for t in want:
+        c, x = p1.bat(UNSPREAD, "--choose", t["app_id"])   # マスタにあるのは、新しい版のアプリID
         code, text = code or c, text + (x if c else "")
     r.ok("全部の PC で元に戻す", code == 0, text)
     r.ok("2台目も、次の起動で全部が前の版", p2.start_launcher() and p2.old_rows() == before2)
@@ -116,8 +128,7 @@ def main() -> int:
         code, text = p1.swap(KIT / "tools" / z["zip"])
         code2, text2 = p1.bat(BACK, "--choose", rid)
         r.ok(f"{t['label']}: もう一度入れ替えて、元に戻す", code == 0 and code2 == 0 and p1.old_rows()[rid] == before[rid], text + text2)
-        st = p1.call("start", rid, "--timeout", "120")
-        st2 = p1.call("stop", rid) if st.get("ok") or st.get("still_running") else {}
+        st, st2, _ = start_stop(p1, rid)
         r.ok(f"{t['label']}: 戻した前の版を起動・停止", st.get("ok") and st2.get("stopped"), f"{st} {st2}")
     r.ok("戻したあとの登録は、入れ替える前とまったく同じ", p1.old_rows() == before)
     code, _ = p1.bat(OLD_LAUNCHER)

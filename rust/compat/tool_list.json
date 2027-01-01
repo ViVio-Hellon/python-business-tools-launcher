@@ -16,6 +16,7 @@
    "README.md"
   ],
   "old_id": "app.all-lines-graph-analysis",
+  "old_port": 8741,
   "life": {
    "hidden": "12時間",
    "close_exit": 15
@@ -30,6 +31,7 @@
   "exe": "target/release/ActualsDashboard.exe",
   "maker": "copy",
   "old": "428b57c0feb9f6dfe8dde4a1a405478efa427bde",
+  "old_exe": true,
   "desktop_only": false,
   "python": false,
   "files": [
@@ -69,6 +71,7 @@
   "exe": "src-tauri/target/release/ExcelCsvConverter.exe",
   "maker": "copy",
   "old": "9b744f1d11ac7929c780a1a0f4d581590e71a5c2",
+  "old_exe": true,
   "desktop_only": false,
   "python": false,
   "files": [
@@ -92,6 +95,7 @@
   "exe": "src-tauri/target/release/CoilPackingTools.exe",
   "maker": "python",
   "old": "9cd642c5e69c682acaad6d3996cd6ea2626c5bd8",
+  "old_exe": true,
   "desktop_only": false,
   "python": true,
   "switching": true,
@@ -109,6 +113,7 @@
   "exe": "src-tauri/target/release/PackagingTool.exe",
   "maker": "python",
   "old": "c2b3b3e832d118671f05df9f1e6147d3ebc99e47",
+  "old_exe": true,
   "desktop_only": false,
   "python": true,
   "switching": true,
@@ -126,6 +131,7 @@
   "exe": "src-tauri/target/release/AllTools.exe",
   "maker": "python",
   "old": "21d7ed693ecf2bdd5f7025f25d567278ebdce6d3",
+  "old_exe": true,
   "desktop_only": false,
   "python": true,
   "switching": true,
@@ -143,6 +149,7 @@
   "exe": "target/release/RNEConverter.exe",
   "maker": "rne",
   "old": "b52ad442fbf9005a34cbf7a22f50daad607fc5a7",
+  "old_exe": true,
   "desktop_only": false,
   "python": false,
   "life": {
