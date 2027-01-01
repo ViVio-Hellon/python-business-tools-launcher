@@ -185,7 +185,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "kit list failed" }
       - name: Get the versions used today (the old tools)
         run: |
-          python rust/compat/old_tools.py "$env:RUNNER_TEMP/old"
+          python rust/compat/old_tools.py "$env:RUNNER_TEMP/old" info
           if ($LASTEXITCODE -ne 0) { throw "old tools failed" }
       - name: Go through the whole procedure with every tool
         timeout-minutes: 100

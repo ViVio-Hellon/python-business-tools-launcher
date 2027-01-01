@@ -1,4 +1,7 @@
-"""前の版のツールを取り出す (kit_e2e.py の「いまのツール」)。python old_tools.py <置く所>"""
+"""前の版のツールを取り出す (kit_e2e.py の「いまのツール」)。python old_tools.py <置く所> <zip の一覧 (JSON) のフォルダー>
+
+取り出すのは、一式に zip のあるツールだけ (入っていないツールは、非公開で読めないことがある)
+"""
 import json
 import subprocess
 import sys
@@ -6,6 +9,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 out = Path(sys.argv[1])
+names = {json.loads(p.read_text(encoding="utf-8"))["name"] for p in Path(sys.argv[2]).glob("*.json")}
+if not names:
+    raise SystemExit("zip の一覧がありません")
 out.mkdir(parents=True, exist_ok=True)
 
 
@@ -18,7 +24,7 @@ def get(t: dict) -> None:
 
 
 with ThreadPoolExecutor(5) as ex:
-    list(ex.map(get, json.loads((Path(__file__).resolve().parent / "tool_list.json").read_text(encoding="utf-8"))))
+    list(ex.map(get, [t for t in json.loads((Path(__file__).resolve().parent / "tool_list.json").read_text(encoding="utf-8")) if t["name"] in names]))
 reqs = sorted(out.glob("*/requirements.txt"))
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", *[x for r in reqs for x in ("-r", str(r))]], check=True)
 print("取り出した前の版:", sorted(p.name for p in out.iterdir()))
