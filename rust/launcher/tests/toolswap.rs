@@ -125,6 +125,9 @@ fn 見分けられない_zip_は理由を出して何も残さない() {
     assert!(why(&z("d.zip", &[("T.exe", &fake("nlm.other", ""))])).contains("登録されていません"));
     assert!(why(&z("e.zip", &[("A.exe", &fake("nlm.other", "")), ("B.exe", &fake("nlm.all-tools", ""))])).contains("ちがうツール"));
     assert!(why(&z("f.zip", &[("../x.exe", b"launcher-protocol")])).contains("使えない名前"));
+    // 引数の名前が EXE に文字で残らないツールも、環境変数の名前で見分ける
+    let only_env = String::from_utf8(fake("nlm.other", "")).unwrap().replace("launcher-protocol", "LAUNCHER_CONTRACT_TEST_BUSY");
+    assert!(why(&z("j.zip", &[("T.exe", only_env.as_bytes())])).contains("登録されていません"));
     assert!(why(&z("g.zip", &[("1.zip", b"x"), ("2.zip", b"x")])).contains("2 個"));
     assert!(why(&z("h.zip", &[("launcher.exe", b"launcher-protocol")])).contains("新しい方式"));
     std::fs::write(e.d.path().join("i.zip"), b"broken").unwrap();

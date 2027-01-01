@@ -22,6 +22,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from contract_exe import is_contract_exe
+
 CLI = sys.argv[1]
 TOOLS = Path(sys.argv[2]).resolve()
 OUT = Path(sys.argv[3]).resolve()
@@ -35,7 +37,7 @@ LIST = [t for t in json.loads((HERE / "tool_list.json").read_text(encoding="utf-
 
 def exe_of(name: str) -> Path | None:
     """配るフォルダーの中の契約 v1 の EXE (同じツールの EXE が2つあるときは英数字の名前)"""
-    exes = [e for e in (TOOLS / name).rglob("*.exe") if b"launcher-protocol" in e.read_bytes()]
+    exes = [e for e in (TOOLS / name).rglob("*.exe") if is_contract_exe(e)]
     return min(exes, key=lambda e: (len(e.parts), not e.name.isascii(), e.name)) if exes else None
 
 work = Path(tempfile.mkdtemp(prefix="btl_real_"))

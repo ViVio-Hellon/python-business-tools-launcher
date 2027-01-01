@@ -30,6 +30,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 from cdp import Browser
+from contract_exe import is_contract_exe
 from swap_lib import Result, alive
 
 NAME, DIST, SRC, OUT = sys.argv[1], Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve(), Path(sys.argv[4]).resolve()
@@ -356,7 +357,7 @@ def main() -> int:
     if DIST.suffix == ".zip":
         folder = WORK / "tool"
         zipfile.ZipFile(DIST).extractall(folder)
-    exes = [e for e in folder.rglob("*.exe") if b"launcher-protocol" in e.read_bytes()]
+    exes = [e for e in folder.rglob("*.exe") if is_contract_exe(e)]
     exe = min(exes, key=lambda e: (len(e.parts), not e.name.isascii(), e.name))
     print(f"{T['label']} ({NAME}) {exe.name}", flush=True)
     if not T["desktop_only"]:

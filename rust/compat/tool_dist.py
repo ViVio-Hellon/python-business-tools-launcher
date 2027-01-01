@@ -18,10 +18,11 @@ import time
 import zipfile
 from pathlib import Path
 
+from contract_exe import is_contract_exe
+
 OWNER = "ViVio-Hellon"
 LIST = json.loads((Path(__file__).resolve().parent / "tool_list.json").read_text(encoding="utf-8"))
 TOOL = {t["name"]: t for t in LIST}
-MARK = b"launcher-protocol"
 # 画面・印刷の部品として exe の隣に要るもの (launcher から使う入口)
 ENTRIES = ("launcher_check.bat", "launcher_stop.bat")
 
@@ -103,7 +104,7 @@ def arrange(t: dict, src: Path, exe: Path, out: Path, kind: str) -> Path:
     else:
         text = (src / "scripts" / "make_dist.py").read_text(encoding="utf-8")
         run(sys.executable, "scripts/make_dist.py", "--exe", str(exe), "--out", str(dist), "--force", *(["--no-settings"] if "--no-settings" in text else []), cwd=src)
-    exes = [e for e in sorted(dist.rglob("*.exe"), key=lambda p: len(p.parts)) if MARK in e.read_bytes()]
+    exes = [e for e in sorted(dist.rglob("*.exe"), key=lambda p: len(p.parts)) if is_contract_exe(e)]
     if not exes:
         raise SystemExit("配るフォルダーに、契約 v1 の EXE がありません")
     return exes[0].parent

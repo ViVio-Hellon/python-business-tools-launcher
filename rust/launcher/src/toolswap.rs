@@ -34,8 +34,9 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(30);
 const KEEP_BACKUPS: usize = 5;
 /// zip を展開した大きさの上限 (壊れた zip・取り違えで共有をあふれさせない)
 const MAX_TOTAL: u64 = 4 * 1024 * 1024 * 1024;
-/// 契約 v1 の EXE には、この引数の名前が入っている。無い EXE は動かさない (知らない引数で動き出すツールがある)
-const MARK: &[u8] = b"launcher-protocol";
+/// 契約 v1 の EXE には、このどちらかが入っている。無い EXE は動かさない (知らない引数で動き出すツールがある)。
+/// 引数の名前は、コンパイラが比較を数値に変えると EXE に残らないことがある。環境変数の名前 (§9) は OS に渡すので必ず残る
+const MARKS: [&[u8]; 2] = [b"launcher-protocol", b"LAUNCHER_CONTRACT_TEST_BUSY"];
 const NOT_TOOLS: [&str; 3] = ["launcher.exe", "launcher-waiter.exe", "launcher-cli.exe"];
 
 /// ツールごとの、手元の設定・DB のフォルダー (`%LOCALAPPDATA%` の下の名前)
@@ -200,7 +201,7 @@ fn tool_exes(dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     walk(dir, 4, &mut files);
     files.into_iter().filter(|p| has_ext(p, "exe") && !NOT_TOOLS.iter().any(|n| file_name(p).eq_ignore_ascii_case(n)))
-        .filter(|p| std::fs::read(p).map(|b| contains(&b, MARK)).unwrap_or(false)).collect()
+        .filter(|p| std::fs::read(p).map(|b| MARKS.iter().any(|m| contains(&b, m))).unwrap_or(false)).collect()
 }
 
 /// 版: EXE の版情報 → config の "version" → 無ければ中身から作った印
