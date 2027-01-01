@@ -18,7 +18,7 @@
   "old_id": "app.all-lines-graph-analysis",
   "life": {
    "hidden": "12時間",
-   "close_exit": null
+   "close_exit": 15
   }
  },
  {
@@ -41,7 +41,7 @@
   "as_name": "倉入実績集計.exe",
   "life": {
    "hidden": "なし",
-   "close_exit": null
+   "close_exit": 120
   }
  },
  {
@@ -57,7 +57,7 @@
   "python": false,
   "life": {
    "hidden": "12時間",
-   "close_exit": null
+   "close_exit": 8
   }
  },
  {
@@ -80,7 +80,7 @@
   ],
   "life": {
    "hidden": "12時間",
-   "close_exit": null
+   "close_exit": 15
   }
  },
  {
@@ -97,7 +97,7 @@
   "switching": true,
   "life": {
    "hidden": "12時間",
-   "close_exit": null
+   "close_exit": 8
   }
  },
  {
@@ -114,7 +114,7 @@
   "switching": true,
   "life": {
    "hidden": "12時間",
-   "close_exit": null
+   "close_exit": 8
   }
  },
  {
@@ -131,7 +131,7 @@
   "switching": true,
   "life": {
    "hidden": "7日",
-   "close_exit": null
+   "close_exit": 90
   }
  },
  {
@@ -147,7 +147,7 @@
   "python": false,
   "life": {
    "hidden": "なし",
-   "close_exit": null
+   "close_exit": 120
   }
  },
  {
@@ -163,7 +163,7 @@
   "python": false,
   "life": {
    "hidden": "12時間",
-   "close_exit": null
+   "close_exit": 8
   }
  },
  {
@@ -201,7 +201,7 @@
   ],
   "life": {
    "hidden": "12時間",
-   "close_exit": null
+   "close_exit": 15
   }
  },
  {
@@ -239,7 +239,7 @@
   ],
   "life": {
    "hidden": "12時間",
-   "close_exit": null
+   "close_exit": 1800
   }
  },
  {
@@ -255,7 +255,7 @@
   "python": false,
   "life": {
    "hidden": "12時間",
-   "close_exit": null
+   "close_exit": 8
   }
  },
  {
@@ -278,7 +278,7 @@
   ],
   "life": {
    "hidden": "12時間",
-   "close_exit": null
+   "close_exit": 8
   }
  },
  {
@@ -296,7 +296,7 @@
   "only_rust_only": true,
   "life": {
    "hidden": "なし",
-   "close_exit": null
+   "close_exit": 8
   },
   "work_ref": "claude/hopeful-newton-lc006l"
  }

@@ -96,7 +96,7 @@ fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 fn remove_tree(dir: &Path) {
-    for _ in 0..20 {
+    for _ in 0..40 {
         if std::fs::remove_dir_all(dir).is_ok() || !dir.exists() { return; }
         std::thread::sleep(Duration::from_millis(250));
     }

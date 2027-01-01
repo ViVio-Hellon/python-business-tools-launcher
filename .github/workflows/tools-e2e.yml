@@ -9,6 +9,8 @@ on:
     branches: [claude/web-app-foundation-spec-mtk7zk]
     paths:
       - "rust/**"
+      - "!rust/compat/screen_life.py"
+      - "!rust/compat/cdp.py"
       - "docs/段階D_手順.md"
       - ".github/workflows/tools-e2e.yml"
 

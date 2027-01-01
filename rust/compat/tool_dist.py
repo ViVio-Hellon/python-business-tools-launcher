@@ -47,12 +47,11 @@ def matrix(what: str = "kit") -> None:
         refs = heads(t["name"])
         base = {k: t[k] for k in ("name", "dir", "args", "exe")}
         if refs is None:
-            if t.get("switching") and (what != "kit"):
-                print(f"::warning::{t['label']} ({t['name']}) は非公開で読めないため、この回の試験に入っていません")
-                continue
-            if t.get("only_rust_only"):
-                continue
-            raise SystemExit(f"読めません: {t['name']}")
+            if not t.get("only_rust_only"):
+                raise SystemExit(f"読めません: {t['name']}")
+            # 標準出力は GITHUB_OUTPUT に入るので、知らせは標準エラーへ
+            print(f"::warning::{t['label']} ({t['name']}) は非公開で読めないため、この回に入っていません", file=sys.stderr)
+            continue
         if what != "kit" and t.get("work_ref") and f"refs/heads/{t['work_ref']}\n" in refs:
             out.append(base | {"ref": t["work_ref"], "kind": "main"})
         elif not t.get("only_rust_only"):

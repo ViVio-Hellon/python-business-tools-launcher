@@ -8,6 +8,16 @@ on:
     branches: [claude/web-app-foundation-spec-mtk7zk]
     paths:
       - "rust/**"
+      - "!rust/compat/screen_life.py"
+      - "!rust/compat/cdp.py"
+      - "!rust/compat/tool_list.json"
+      - "!rust/compat/tool_dist.py"
+      - "!rust/compat/kit_list.py"
+      - "!rust/compat/kit_e2e.py"
+      - "!rust/compat/real_tools.py"
+      - "!rust/compat/real_tools_table.py"
+      - "!rust/compat/old_tools.py"
+      - "!rust/compat/extract_tools.py"
       - ".github/workflows/deploy-e2e.yml"
   workflow_dispatch:
 

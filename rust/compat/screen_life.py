@@ -5,7 +5,7 @@
 ブラウザ版:
   1 最小化   ランチャーと同じ窓 (--app) を最小化して5分 → 終わっていない・戻したらそのまま使える
   2 裏のタブ ふつうの Edge (何も足さない) で、別のタブを前に出して5分 + タブを止めて (合図が来ない) 4分 → 同じく
-  3 閉じる   窓を × で閉じる → ふつうに止められる (処理中と言わない)・また起動して使える。自分で終わるまでの秒も測る
+  3 閉じる   窓を × で閉じる → ツールが決めている秒で自分で終わる (長く待つツールは、ふつうに止められる)・また起動して使える
   4 裏のまま消える   裏に回したあとブラウザごと消える (閉じた知らせが来ない) → 4分たっても終わらない (裏は長く待つ)。待つ長さはソースの値で確かめる
 窓の版 (全部のツール):
   5 最小化して5分 → 終わっていない・戻したらそのまま使える
@@ -267,10 +267,14 @@ def browser_modes(r: Result, exe: Path) -> None:
     # 3 閉じる (×)
     h = wait_window(e.p.pid, 10)
     user32.PostMessageW(h[0], 0x0010, 0, 0) if h else e.kill()
-    sec = t.gone(45)
-    limit = T["life"]["close_exit"]
-    print(f"   閉じてから自分で終わるまで: {'%.0f 秒' % sec if sec is not None else '45秒では終わらない'} (決めてある値: {limit})", flush=True)
-    r.ok("ブラウザ版: 閉じたあとの動きが、決めてあるとおり", limit is not None and (sec is not None) == (limit == "終わる"), f"決めてある値 {limit} / 測った値 {sec}")
+    limit = T["life"]["close_exit"]   # ツールが決めている秒 (ソース・設定の値)
+    if limit <= 300:
+        sec = t.gone(limit + 45)
+        r.ok(f"ブラウザ版: 閉じたら、決めてある {limit} 秒ほどで自分で終わる", sec is not None and sec >= limit * 0.5, f"測った秒 {sec}")
+    else:
+        sec = t.gone(45)
+        r.ok(f"ブラウザ版: 閉じてもすぐには終わらない (決めてある値 {limit} 秒)", sec is None, f"測った秒 {sec}")
+    print(f"   閉じてから終わるまで: {sec} 秒 (決めてある値 {limit})", flush=True)
     if sec is None:
         code, why = t.stop()
         r.ok("ブラウザ版: 閉じたあとは、ふつうに止められる", code == 0 and t.gone(20) is not None, f"{code} {why}")
