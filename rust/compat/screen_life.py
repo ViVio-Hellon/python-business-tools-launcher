@@ -116,11 +116,23 @@ def answers(h: int) -> bool:
 
 
 # ------------------------------------------------------------------ ツール
+def open_port(exe: Path, port: int) -> None:
+    """窓の中の画面を見る口を、この EXE にだけ開ける (Actions の PC の WebView2 のポリシー)。
+
+    環境変数だけでは、起こし方を自分で決めているツールには効かない。試験の機械だけで使い、ツールは変えない
+    """
+    import winreg
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments", 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, exe.name, 0, winreg.REG_SZ, f"--remote-debugging-port={port} --remote-allow-origins=*")
+
+
 class Tool:
     def __init__(self, exe: Path, mode: str) -> None:
         self.exe, self.mode, self.ready, self.err = exe, mode, {}, ""
         self.port = free_port()
         env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={self.port} --remote-allow-origins=*")
+        if mode == "desktop":
+            open_port(exe, self.port)
         args = [str(exe), *(["--browser"] if mode == "browser" else []), "--launcher-protocol", "1"]
         self.p = subprocess.Popen(args, cwd=exe.parent, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         lines: queue.Queue = queue.Queue()
