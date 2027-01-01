@@ -284,6 +284,11 @@ def browser_modes(r: Result, exe: Path) -> None:
     if limit <= 300:
         sec = t.gone(limit + 45)
         r.ok(f"ブラウザ版: 閉じたら、決めてある {limit} 秒ほどで自分で終わる", sec is not None and sec >= limit * 0.5, f"測った秒 {sec}")
+        if sec is None:
+            # 合図が届かなかっただけなら3分で終わる。それも過ぎるなら「裏にある」と数えられて、長く残る
+            late = t.gone(max(0, 240 - limit - 45))
+            print("   4分までに" + (f"終わった (さらに {late:.0f} 秒)" if late is not None else "終わらない: 閉じた画面を、裏にある画面と数えている"), flush=True)
+            sec = late
     else:
         sec = t.gone(45)
         r.ok(f"ブラウザ版: 閉じてもすぐには終わらない (決めてある値 {limit} 秒)", sec is None, f"測った秒 {sec}")

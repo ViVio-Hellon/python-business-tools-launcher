@@ -131,7 +131,7 @@
   "switching": true,
   "life": {
    "hidden": "7日",
-   "close_exit": 90
+   "close_exit": 10
   }
  },
  {
