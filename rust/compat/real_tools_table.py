@@ -1,8 +1,16 @@
-"""real_tools.py の結果を表にして出す (○ / ×)。"""
+"""real_tools.py の結果 (いくつかに分けたもの) を1つの表にして出す (○ / ×)。
+
+    python real_tools_table.py <結果の JSON> ...
+"""
 import json
 import sys
 
-r = json.load(open(sys.argv[1], encoding="utf-8"))
+r = {"tools": {}, "python": {}, "together": {}, "log": []}
+for path in sys.argv[1:]:
+    one = json.load(open(path, encoding="utf-8"))
+    for k in ("tools", "python", "together"):
+        r[k].update(one[k])
+    r["log"] += one.get("log", [])
 cols = ["register", "start", "again_same", "stop", "busy_refused", "force"]
 head = ["登録", "起動", "もう一度", "停止", "処理中で断る", "強制終了"]
 mark = lambda v: "○" if v else "×"

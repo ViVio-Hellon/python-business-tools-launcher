@@ -1,0 +1,144 @@
+"""本物のツールの「配る zip」を作る (Actions の tools-e2e)。ツールのリポジトリは変えず、そのツール自身の決まり (配る形) で並べる。
+
+    python tool_dist.py matrix                                 作るツールの一覧を GitHub Actions の matrix の JSON で出す
+    python tool_dist.py make <名前> <ソース> <zip を置く所> [rust-only]    配るフォルダーを作り、確かめて zip にする
+    python tool_dist.py check <zip の置き場> <JSON の置き場>   全部そろっているか (欠けていたら失敗)。一覧の表を出す
+
+matrix は、いまの既定ブランチと、Python を取り除いたブランチ rust-only (あれば) の両方を出す。
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+OWNER = "ViVio-Hellon"
+LIST = json.loads((Path(__file__).resolve().parent / "tool_list.json").read_text(encoding="utf-8"))
+TOOL = {t["name"]: t for t in LIST}
+MARK = b"launcher-protocol"
+# 画面・印刷の部品として exe の隣に要るもの (launcher から使う入口)
+ENTRIES = ("launcher_check.bat", "launcher_stop.bat")
+
+
+def matrix() -> None:
+    out = []
+    for t in LIST:
+        url = f"https://github.com/{OWNER}/{t['name']}"
+        refs = subprocess.run(["git", "ls-remote", "--heads", url], capture_output=True, text=True, check=True).stdout
+        base = {k: t[k] for k in ("name", "dir", "args", "exe")}
+        if not t.get("only_rust_only"):
+            out.append(base | {"ref": "", "kind": "main"})
+        if "refs/heads/rust-only\n" in refs:
+            out.append(base | {"ref": "rust-only", "kind": "rust-only"})
+    print("matrix=" + json.dumps({"tool": out}))
+
+
+def copy_files(src: Path, dist: Path, patterns: list[str]) -> None:
+    for pat in patterns:
+        found = sorted(src.glob(pat))
+        if not found:
+            raise SystemExit(f"配るはずのファイルがありません: {pat}")
+        for f in found:
+            to = dist / f.relative_to(src)
+            to.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(f, to) if f.is_dir() else shutil.copy2(f, to)
+
+
+def run(*cmd: str, cwd: Path) -> None:
+    print("+", *cmd, flush=True)
+    subprocess.run(cmd, cwd=cwd, check=True)
+
+
+def arrange(t: dict, src: Path, exe: Path, out: Path, kind: str) -> Path:
+    """配るフォルダーを作り、exe のあるフォルダーを返す"""
+    maker = t["maker"]
+    makers = [p for p in (*src.glob("scripts/make_dist.*"), *src.glob("tools/make_exe_dist.mjs"), *src.glob("package/make.js")) if p.suffix in (".py", ".ps1", ".mjs", ".js")]
+    if kind == "rust-only" and maker == "python":
+        # Python を取り除いた版: 配る形を作る道具も変わっている
+        names = {p.suffix: p for p in makers}
+        maker = "python" if ".py" in names else "ps1" if ".ps1" in names else "node" if ".mjs" in names else "copy"
+    dist = out / "dist"
+    if maker == "copy":
+        dist.mkdir(parents=True)
+        copy_files(src, dist, t.get("files") or ["Start.vbs", "*.bat", "config", "README.md"])
+        shutil.copy2(exe, dist / t.get("as_name", exe.name))
+    elif maker == "node":
+        tools = src / "tools"
+        if (tools / "package.json").is_file():
+            run("npm.cmd", "install", "--no-audit", "--no-fund", cwd=tools)
+        text = (tools / "make_exe_dist.mjs").read_text(encoding="utf-8")
+        run("node", "tools/make_exe_dist.mjs", "--exe", str(exe), "--out", str(dist), "--force", *(["--no-settings"] if "--no-settings" in text else []), cwd=src)
+    elif maker == "rne":
+        run("node", "package/make.js", str(exe), str(dist), cwd=src)
+    elif maker == "ps1":
+        run("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/make_dist.ps1", "-Exe", str(exe), "-Out", str(dist), cwd=src)
+    else:
+        text = (src / "scripts" / "make_dist.py").read_text(encoding="utf-8")
+        run(sys.executable, "scripts/make_dist.py", "--exe", str(exe), "--out", str(dist), "--force", *(["--no-settings"] if "--no-settings" in text else []), cwd=src)
+    exes = [e for e in sorted(dist.rglob("*.exe"), key=lambda p: len(p.parts)) if MARK in e.read_bytes()]
+    if not exes:
+        raise SystemExit("配るフォルダーに、契約 v1 の EXE がありません")
+    return exes[0].parent
+
+
+def version_of(exe: Path) -> str:
+    v = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-Item -LiteralPath '{exe}').VersionInfo.FileVersion"], capture_output=True, text=True).stdout.strip()
+    return v or "版なし"
+
+
+def make(name: str, src: Path, zips: Path, kind: str) -> None:
+    t = TOOL[name]
+    exe = (src / t["exe"]).resolve()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = arrange(t, src.resolve(), exe, Path(tmp), kind)
+        missing = [n for n in ENTRIES if not (root / n).is_file()]
+        if missing:
+            raise SystemExit(f"{name}: 配るフォルダーに足りないファイル: {missing}")
+        if kind == "rust-only" or not t["python"]:
+            py = [str(p.relative_to(root)) for p in root.rglob("*") if p.suffix.lower() in (".py", ".pyw", ".pyc")]
+            if py:
+                raise SystemExit(f"{name}: Python を使わない版に Python のファイルが入っています: {py[:5]}")
+        version = version_of(exe)
+        zips.mkdir(parents=True, exist_ok=True)
+        target = zips / f"{t['label']}_{version}{'_Pythonなし' if kind == 'rust-only' else ''}.zip"
+        commit = subprocess.run(["git", "log", "-1", "--format=%h %cs"], cwd=src, capture_output=True, text=True).stdout.strip()
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+            for p in sorted(root.rglob("*")):
+                if p.is_file() and "__pycache__" not in p.parts:
+                    z.write(p, f"{t['label']}/{p.relative_to(root).as_posix()}")
+        count = len(zipfile.ZipFile(target).namelist())
+        info = {"name": name, "label": t["label"], "app_id": t["app_id"], "version": version, "kind": kind, "commit": commit, "zip": target.name, "files": count}
+        (zips / f"{name}_{kind}.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+        print(json.dumps(info, ensure_ascii=False))
+
+
+def check(folder: Path, info: Path) -> None:
+    infos = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(info.glob("*.json"))]
+    have = {(i["name"], i["kind"]) for i in infos}
+    missing = [t["name"] for t in LIST if not t.get("only_rust_only") and (t["name"], "main") not in have]
+    for i in infos:
+        z = folder / i["zip"]
+        if not z.is_file() or zipfile.ZipFile(z).testzip() is not None or len(zipfile.ZipFile(z).namelist()) != i["files"]:
+            missing.append(i["zip"])
+    if missing:
+        raise SystemExit(f"そろっていないツール: {missing}")
+    print("| ツール | 版 | 中身 | zip |\n|---|---|---|---|")
+    for i in infos:
+        t = TOOL[i["name"]]
+        kind = "Python を取り除いた版" if i["kind"] == "rust-only" else "切り替えの途中の版 (Python も要る)" if t["python"] else "Python の要らない版"
+        print(f"| {i['label']} | {i['version']} ({i['commit']}) | {kind} | {i['zip']} |")
+
+
+if __name__ == "__main__":
+    op, *a = sys.argv[1:]
+    if op == "matrix":
+        matrix()
+    elif op == "make":
+        make(a[0], Path(a[1]), Path(a[2]).resolve(), a[3] if len(a) > 3 else "main")
+    else:
+        sys.stdout.reconfigure(encoding="utf-8")
+        check(Path(a[0]), Path(a[1]))

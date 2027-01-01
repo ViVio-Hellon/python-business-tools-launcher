@@ -1,14 +1,16 @@
-"""C6/段階D の準備: 本物の業務ツール (連携契約 v1) と新しいランチャーを組み合わせて確かめる (Windows の Actions)。
+"""本物の業務ツール (連携契約 v1) と新しいランチャーを組み合わせて確かめる (Windows の Actions)。
 
-ツールのフォルダー (exe と launcher_check.bat などが並ぶ) を <tools>/<名前>/ に置いておく。ツールのリポジトリは変えない。
+ツールの「配る zip」(tool_dist.py が作ったもの) を展開したフォルダーを <tools>/<名前>/ に置いておく。ツールのリポジトリは変えない。
 一時フォルダーの設定DB だけを使う。作り物の名前だけ (PC-001 / user-01)。
 
-    python real_tools.py <launcher-cli.exe> <tools のフォルダー> <結果の JSON>
+    python real_tools.py <launcher-cli.exe> <tools のフォルダー> <結果の JSON> modes <何番目>/<いくつに分ける>
+    python real_tools.py <launcher-cli.exe> <tools のフォルダー> <結果の JSON> together
 
-確かめること (デスクトップ版・ブラウザ版のそれぞれ):
-  登録 → 起動 → もう一度押す (二重に起動しない) → 停止 → 処理中で断られる → 強制終了
-  全部を同時に起動 → 1つを止めても、ほかが動き続ける
-  いまの Python 版ランチャーからも、起動・停止できる (ツールの launcher_check.bat / launcher_stop.bat を使う)
+確かめること:
+  modes     登録 → 起動 → もう一度押す (二重に起動しない) → 停止 → 処理中で断られる → 強制終了 (窓・ブラウザのそれぞれ。窓だけのツールは窓だけ)
+            いまの Python 版ランチャーからも、起動・停止できる (ツールの launcher_check.bat / launcher_stop.bat を使う)
+  together  全部を同時に起動 → 1つを止めても、ほかが動き続ける
+1つでもだめなら終了コード 1。
 """
 from __future__ import annotations
 
@@ -25,16 +27,16 @@ TOOLS = Path(sys.argv[2]).resolve()
 OUT = Path(sys.argv[3]).resolve()
 HERE = Path(__file__).resolve().parent
 
-# 名前・アプリID・exe (ツールのフォルダーの中)
-TARGETS = [
-    ("all-lines-graph-analysis", "全ライングラフ", "all-lines-graph-analysis", "AllLinesGraph.exe"),
-    ("actuals-dashboard", "倉入実績集計", "actuals-dashboard", "ActualsDashboard.exe"),
-    ("db-viewer", "DBビューア", "nlm.db-viewer", "DBビューア.exe;DBViewer.exe"),
-    ("excel-layout-csv-converter", "Excel変換", "nlm.excel-csv-converter", "ExcelCsvConverter.exe"),
-    ("Coil-tools", "コイル梱包ツール", "nlm.coil-packing-tools", "CoilPackingTools.exe"),
-    ("python-web-tools", "梱包材ツール", "nlm.packaging-tool", "PackagingTool.exe"),
-    ("all-tools", "日報複合ツール", "nlm.all-tools", "AllTools.exe"),
-]
+PART = sys.argv[4] if len(sys.argv) > 4 else "modes"
+SHARD = sys.argv[5] if len(sys.argv) > 5 else "1/1"
+
+LIST = [t for t in json.loads((HERE / "tool_list.json").read_text(encoding="utf-8")) if not t.get("only_rust_only")]
+
+
+def exe_of(name: str) -> Path | None:
+    """配るフォルダーの中の契約 v1 の EXE (同じツールの EXE が2つあるときは英数字の名前)"""
+    exes = [e for e in (TOOLS / name).rglob("*.exe") if b"launcher-protocol" in e.read_bytes()]
+    return min(exes, key=lambda e: (len(e.parts), not e.name.isascii(), e.name)) if exes else None
 
 work = Path(tempfile.mkdtemp(prefix="btl_real_"))
 HOME, LOCAL = work / "home", work / "local"
@@ -119,43 +121,69 @@ def python_launcher(name: str, label: str, app_id: str, exe: Path) -> dict:
         return {"error": f"python side exit {code}"}
 
 
+def problems(result: dict) -> list[str]:
+    bad = []
+    for name, modes in result["tools"].items():
+        if "error" in modes:
+            bad.append(f"{name}: {modes['error']}")
+            continue
+        for mode, v in modes.items():
+            bad += [f"{name} {mode}: {k}" for k in ("register", "start", "again_same", "stop", "busy_refused", "force", "url_local") if k in v and not v[k]]
+    for name, py in result["python"].items():
+        bad += [f"{name}: Python 版から {k}" for k in ("start", "stop") if not py.get(k)]
+    t = result["together"]
+    bad += [f"同時: {k}" for k in ("all_started", "stopped_one", "others_alive") if t and not t.get(k)]
+    return bad
+
+
 def main() -> int:
     result: dict = {"tools": {}, "together": {}, "python": {}}
+    n, of = (int(x) for x in SHARD.split("/"))
+    mine = LIST if PART == "together" else [t for i, t in enumerate(LIST) if i % of == n - 1]
     present = []
-    for name, label, app_id, exe_name in TARGETS:
-        exe = next((TOOLS / name / n for n in exe_name.split(";") if (TOOLS / name / n).is_file()), TOOLS / name / exe_name.split(";")[0])
-        if not exe.is_file():
-            result["tools"][name] = {"error": f"exe がありません: {exe}"}
+    for t in mine:
+        name, label, app_id = t["name"], t["label"], t["app_id"]
+        exe = exe_of(name)
+        if exe is None:
+            result["tools"][name] = {"error": "契約 v1 の exe がありません"}
             continue
         present.append((name, label, app_id, exe))
-        result["tools"][name] = {mode: run_mode(name, label, app_id, exe, mode) for mode in ("desktop", "browser")}
+        if PART == "together":
+            continue
+        modes = ("desktop",) if t["desktop_only"] else ("desktop", "browser")
+        result["tools"][name] = {mode: run_mode(name, label, app_id, exe, mode) for mode in modes}
         print(name, json.dumps(result["tools"][name], ensure_ascii=False), flush=True)
-    # 全部を同時に起動 (デスクトップ版) → 1つを止める → ほかは動いたまま
+        result["python"][name] = python_launcher(name, label, app_id, exe)
+        print("python", name, json.dumps(result["python"][name], ensure_ascii=False), flush=True)
+    if PART == "together":
+        together(result, present)
+    result["log"] = LOG
+    OUT.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    bad = problems(result)
+    print("\n".join(["", "だめだったこと:"] + bad) if bad else "\nすべて合格")
+    return 1 if bad else 0
+
+
+def together(result: dict, present: list) -> None:
+    """全部を同時に起動 (窓の版) → 1つを止める → ほかは動いたまま"""
     for name, label, app_id, exe in present:
         cli("register", app_id, label, str(exe), "--contract", "1", "--mode", "desktop")
     LOG.append("==== together")
     started = {app_id: bool(cli("start", app_id, "--timeout", "120").get("ok")) for _, _, app_id, _ in present}
     time.sleep(10)
-    result["together"]["alive_before_stop"] = {app_id: status(app_id).get("code") in (0, 2) for _, _, app_id, _ in present}
-    result["together"]["all_started"] = all(started.values()) and len(started) == len(TARGETS)
-    result["together"]["started"] = started
+    t = result["together"]
+    t["alive_before_stop"] = {app_id: status(app_id).get("code") in (0, 2) for _, _, app_id, _ in present}
+    t["all_started"] = all(started.values()) and len(started) == len(LIST)
+    t["started"] = started
     if present:
         first = present[0][2]
         cli("stop", first, "--force")
-        result["together"]["stopped_one"] = wait_status(first, 1)
-        # 動いている = 使える (0) か準備中 (2)。止めたツール以外は、止める前と同じプロセスのまま
-        others = {app_id: status(app_id).get("code") in (0, 2) for _, _, app_id, _ in present[1:]}
-        result["together"]["others_alive"] = all(others.values())
-        result["together"]["others"] = others
+        t["stopped_one"] = wait_status(first, 1)
+        # 動いている = 使える (0) か準備中 (2)
+        t["others"] = {app_id: status(app_id).get("code") in (0, 2) for _, _, app_id, _ in present[1:]}
+        t["others_alive"] = all(t["others"].values())
     for _, _, app_id, _ in present:
         cli("stop", app_id, "--force")
-    # いまの Python 版ランチャー
-    for name, label, app_id, exe in present:
-        result["python"][name] = python_launcher(name, label, app_id, exe)
-        print("python", name, json.dumps(result["python"][name], ensure_ascii=False), flush=True)
-    result["log"] = LOG
-    OUT.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-    return 0
 
 
 if __name__ == "__main__":

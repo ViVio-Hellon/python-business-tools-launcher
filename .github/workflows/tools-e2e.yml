@@ -1,95 +1,78 @@
 name: tools-e2e
 
-# C6 / stage D preparation: build the real business tools from their public repositories (default branch head,
-# not modified) and combine them with the new launcher and with the current Python launcher.
+# Build every business tool from its public repository (head of the default branch, and the branch "rust-only" when it exists;
+# the repositories are not modified), make the zip each tool hands out, combine them with the new launcher and with the current
+# Python launcher, and make one kit for the site: launcher + bat files + all tool zips. The kit is published only when everything passes.
 on:
   workflow_dispatch:
   push:
     branches: [claude/web-app-foundation-spec-mtk7zk]
     paths:
-      - "rust/compat/real_tools.py"
-      - "rust/compat/python_real_tool.py"
+      - "rust/**"
+      - "docs/段階D_手順.md"
       - ".github/workflows/tools-e2e.yml"
 
+env:
+  PYTHONUTF8: "1"
+
 jobs:
-  build:
+  list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        run: python3 rust/compat/tool_dist.py matrix | tee -a "$GITHUB_OUTPUT"
+
+  tool:
+    needs: list
+    name: tool (${{ matrix.tool.name }} ${{ matrix.tool.kind }})
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        tool:
-          - { name: all-lines-graph-analysis, dir: src-tauri, args: "", exe: src-tauri/target/release/AllLinesGraph.exe, python: false }
-          - { name: actuals-dashboard, dir: ".", args: "-p actuals-dashboard-desktop", exe: target/release/ActualsDashboard.exe, python: false }
-          - { name: db-viewer, dir: src-tauri, args: "", exe: src-tauri/target/release/DBViewer.exe, python: false }
-          - { name: excel-layout-csv-converter, dir: src-tauri, args: "", exe: src-tauri/target/release/ExcelCsvConverter.exe, python: false }
-          - { name: Coil-tools, dir: src-tauri, args: "", exe: src-tauri/target/release/CoilPackingTools.exe, python: true }
-          - { name: python-web-tools, dir: src-tauri, args: "", exe: src-tauri/target/release/PackagingTool.exe, python: true }
-          - { name: all-tools, dir: src-tauri, args: "", exe: src-tauri/target/release/AllTools.exe, python: true }
+      matrix: ${{ fromJSON(needs.list.outputs.matrix) }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
           repository: ViVio-Hellon/${{ matrix.tool.name }}
+          ref: ${{ matrix.tool.ref }}
           path: tool
-      - name: Record the tool commit
-        working-directory: tool
-        run: git log -1 --format="%H %cs %s" | Tee-Object -FilePath ..\commit.txt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: tool/${{ matrix.tool.dir }}
+          key: ${{ matrix.tool.name }}-${{ matrix.tool.kind }}
       - name: Build the exe
         working-directory: tool/${{ matrix.tool.dir }}
         run: |
           cargo build --release ${{ matrix.tool.args }}
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
-      - uses: actions/setup-node@v4
-        if: matrix.tool.name == 'db-viewer'
-      - name: Arrange the tool folder (exe next to its bat files)
-        shell: pwsh
+      - name: Make the zip the tool hands out (fails if anything is missing)
         run: |
-          $pkg = "pkg"
-          New-Item -ItemType Directory -Force $pkg | Out-Null
-          if ("${{ matrix.tool.name }}" -eq "db-viewer") {
-            Push-Location tool/tools; npm install --no-audit --no-fund; Pop-Location
-            node tool/tools/make_exe_dist.mjs --exe tool/${{ matrix.tool.exe }} --out "$pkg" --no-settings
-            if ($LASTEXITCODE -ne 0) { throw "make_exe_dist failed" }
-          } else {
-            robocopy tool $pkg /E /XD target .git node_modules /NFL /NDL /NJH /NJS | Out-Null
-            Copy-Item tool/${{ matrix.tool.exe }} $pkg
-          }
-          Copy-Item commit.txt $pkg/_commit.txt
-          Get-ChildItem $pkg -Filter *.exe | ForEach-Object { Write-Output ("{0} {1}" -f $_.Name, $_.Length) }
-          # robocopy returns 1 when it copied files
-          exit 0
+          python rust/compat/tool_dist.py make ${{ matrix.tool.name }} tool zips ${{ matrix.tool.kind }}
+          if ($LASTEXITCODE -ne 0) { throw "make failed" }
       - uses: actions/upload-artifact@v4
         with:
-          name: tool-${{ matrix.tool.name }}
-          path: pkg/
+          name: zip-${{ matrix.tool.name }}-${{ matrix.tool.kind }}
+          path: zips/
+          retention-days: 5
           if-no-files-found: error
 
-  combine:
-    needs: build
-    if: always()
+  launcher:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: tool-*
-          path: tools
-      - name: Python packages the Python-based tools need
-        shell: pwsh
-        run: |
-          Get-ChildItem tools -Directory | ForEach-Object { Rename-Item $_.FullName ($_.Name -replace '^tool-', '') }
-          foreach ($t in "Coil-tools", "python-web-tools", "all-tools") {
-            if (Test-Path "tools/$t/requirements.txt") { python -m pip install -r "tools/$t/requirements.txt" }
-          }
-          Get-ChildItem tools -Directory | ForEach-Object { Write-Output ($_.Name + ": " + (Get-Content (Join-Path $_.FullName "_commit.txt") -ErrorAction SilentlyContinue)) }
       - name: Rust toolchain
         run: rustup show
       - uses: actions/cache@v4
@@ -97,22 +80,130 @@ jobs:
           path: |
             ~/.cargo/registry
             rust/target
-          key: tools-e2e-${{ hashFiles('rust/Cargo.lock') }}
-      - name: Build launcher-cli
+          key: stageD-${{ hashFiles('rust/Cargo.lock') }}
+      - name: Build
         working-directory: rust
-        run: cargo build --release -p launcher --bin launcher-cli
+        run: |
+          cargo build --release -p launcher-ui --bin launcher
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          cargo build --release -p launcher --bin launcher-waiter --bin launcher-cli
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+      - name: Make the launcher part of the kit (fails if any file is missing)
+        shell: pwsh
+        run: ./rust/compat/make_kit.ps1 -Out kit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-part
+          path: kit/
+          retention-days: 5
+          if-no-files-found: error
+
+  combine:
+    needs: [tool, launcher]
+    name: combine (${{ matrix.part }})
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["modes 1/5", "modes 2/5", "modes 3/5", "modes 4/5", "modes 5/5", "together"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: zip-*-main
+          path: zips
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: launcher-part
+          path: kit
+      - name: Extract the tools (${{ matrix.part }})
+        run: |
+          python rust/compat/extract_tools.py zips tools
+          if ($LASTEXITCODE -ne 0) { throw "extract failed" }
+          Get-ChildItem tools -Recurse -Filter requirements.txt | ForEach-Object { python -m pip install -q -r $_.FullName }
+          python -m pip install -q flask waitress
       - name: Combine the real tools with the new and the current launcher
-        timeout-minutes: 75
-        env:
-          PYTHONIOENCODING: utf-8
-        run: python rust\compat\real_tools.py rust\target\release\launcher-cli.exe tools "$env:RUNNER_TEMP\real_tools.json"
-      - name: Result table
+        timeout-minutes: 50
+        run: |
+          python rust/compat/real_tools.py kit/launcher-cli.exe tools "$env:RUNNER_TEMP/real_tools.json" ${{ matrix.part }}
+          if ($LASTEXITCODE -ne 0) { throw "some combinations failed" }
+      - id: n
         if: always()
-        env:
-          PYTHONIOENCODING: utf-8
-        run: python rust\compat\real_tools_table.py "$env:RUNNER_TEMP\real_tools.json"
+        shell: bash
+        run: echo "n=$(echo '${{ matrix.part }}' | tr ' /' '--')" >> "$GITHUB_OUTPUT"
+      - name: Table
+        if: always()
+        run: python rust/compat/real_tools_table.py "$env:RUNNER_TEMP/real_tools.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: real-tools-result
+          name: result-${{ steps.n.outputs.n }}
           path: ${{ runner.temp }}/real_tools.json
+          retention-days: 5
+
+  site:
+    needs: [tool, launcher]
+    name: site kit, all tools - switch, start, stop, back
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: launcher-part
+          path: kit
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: zip-*
+          path: kit/tools
+          merge-multiple: true
+      - name: Put the kit together (fails if any tool is missing)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force info | Out-Null
+          Move-Item kit/tools/*.json info
+          python rust/compat/tool_dist.py check kit/tools info | Tee-Object -FilePath list.txt
+          if ($LASTEXITCODE -ne 0) { throw "the kit is not complete" }
+          python rust/compat/kit_list.py list.txt kit
+          if ($LASTEXITCODE -ne 0) { throw "kit list failed" }
+      - name: Get the versions used today (the old tools)
+        run: |
+          python rust/compat/old_tools.py "$env:RUNNER_TEMP/old"
+          if ($LASTEXITCODE -ne 0) { throw "old tools failed" }
+      - name: Go through the whole procedure with every tool
+        timeout-minutes: 100
+        run: |
+          python rust/compat/kit_e2e.py kit info kit/launcher-cli.exe "$env:RUNNER_TEMP/old" "$env:RUNNER_TEMP/site" "$env:RUNNER_TEMP/site.json"
+          if ($LASTEXITCODE -ne 0) { throw "site e2e failed" }
+      - name: Remove what the test wrote into the kit
+        shell: pwsh
+        run: Get-ChildItem kit -Filter "*_*.txt" | Remove-Item
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genba-kit-untested
+          path: kit/
+          retention-days: 2
+          if-no-files-found: error
+
+  publish:
+    needs: [combine, site]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: genba-kit-untested
+          path: kit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 現場用の一式
+          path: kit/
+          if-no-files-found: error

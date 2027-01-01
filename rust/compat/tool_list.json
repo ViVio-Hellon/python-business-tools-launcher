@@ -1,0 +1,246 @@
+[
+ {
+  "name": "all-lines-graph-analysis",
+  "label": "全ライングラフ",
+  "app_id": "all-lines-graph-analysis",
+  "dir": "src-tauri",
+  "args": "",
+  "exe": "src-tauri/target/release/AllLinesGraph.exe",
+  "maker": "copy",
+  "old": "5ae46d2e889df170439bb8c77541cdbb4a13b6fd",
+  "desktop_only": false,
+  "python": false,
+  "files": [
+   "Start.vbs",
+   "*.bat",
+   "README.md"
+  ],
+  "old_id": "app.all-lines-graph-analysis"
+ },
+ {
+  "name": "actuals-dashboard",
+  "label": "倉入実績集計",
+  "app_id": "actuals-dashboard",
+  "dir": ".",
+  "args": "-p actuals-dashboard-desktop",
+  "exe": "target/release/ActualsDashboard.exe",
+  "maker": "copy",
+  "old": "428b57c0feb9f6dfe8dde4a1a405478efa427bde",
+  "desktop_only": false,
+  "python": false,
+  "files": [
+   "Start.vbs",
+   "*.bat",
+   "config",
+   "README.md"
+  ],
+  "as_name": "倉入実績集計.exe"
+ },
+ {
+  "name": "db-viewer",
+  "label": "DBビューア",
+  "app_id": "nlm.db-viewer",
+  "dir": "src-tauri",
+  "args": "",
+  "exe": "src-tauri/target/release/DBViewer.exe",
+  "maker": "node",
+  "old": "f142a8bc0c72fde23ae92b07b7ab75cc6357f282",
+  "desktop_only": false,
+  "python": false
+ },
+ {
+  "name": "excel-layout-csv-converter",
+  "label": "Excelレイアウト変換",
+  "app_id": "nlm.excel-csv-converter",
+  "dir": "src-tauri",
+  "args": "--locked",
+  "exe": "src-tauri/target/release/ExcelCsvConverter.exe",
+  "maker": "copy",
+  "old": "9b744f1d11ac7929c780a1a0f4d581590e71a5c2",
+  "desktop_only": false,
+  "python": false,
+  "files": [
+   "Start.vbs",
+   "*.bat",
+   "config",
+   "docs",
+   "README.md"
+  ]
+ },
+ {
+  "name": "Coil-tools",
+  "label": "コイル梱包ツール",
+  "app_id": "nlm.coil-packing-tools",
+  "dir": "src-tauri",
+  "args": "",
+  "exe": "src-tauri/target/release/CoilPackingTools.exe",
+  "maker": "python",
+  "old": "9cd642c5e69c682acaad6d3996cd6ea2626c5bd8",
+  "desktop_only": false,
+  "python": true,
+  "switching": true
+ },
+ {
+  "name": "python-web-tools",
+  "label": "梱包資材総合ツール",
+  "app_id": "nlm.packaging-tool",
+  "dir": "src-tauri",
+  "args": "",
+  "exe": "src-tauri/target/release/PackagingTool.exe",
+  "maker": "python",
+  "old": "c2b3b3e832d118671f05df9f1e6147d3ebc99e47",
+  "desktop_only": false,
+  "python": true,
+  "switching": true
+ },
+ {
+  "name": "all-tools",
+  "label": "日報複合ツール",
+  "app_id": "nlm.all-tools",
+  "dir": "src-tauri",
+  "args": "",
+  "exe": "src-tauri/target/release/AllTools.exe",
+  "maker": "python",
+  "old": "21d7ed693ecf2bdd5f7025f25d567278ebdce6d3",
+  "desktop_only": false,
+  "python": true,
+  "switching": true
+ },
+ {
+  "name": "RNEConverter",
+  "label": "RNEコンバーター",
+  "app_id": "RNEConverter",
+  "dir": ".",
+  "args": "-p rneconverter",
+  "exe": "target/release/RNEConverter.exe",
+  "maker": "rne",
+  "old": "b52ad442fbf9005a34cbf7a22f50daad607fc5a7",
+  "desktop_only": false,
+  "python": false
+ },
+ {
+  "name": "Display-file-list",
+  "label": "ファイル名一覧取得",
+  "app_id": "nlm.file-list-tool",
+  "dir": ".",
+  "args": "-p filelist-tool-desktop",
+  "exe": "target/release/FileListTool.exe",
+  "maker": "ps1",
+  "old": "500e70917c9eed616822bf7acb485a4351eeafe4",
+  "desktop_only": false,
+  "python": false
+ },
+ {
+  "name": "photo-cleaner",
+  "label": "写真整理",
+  "app_id": "photo-cleaner",
+  "dir": ".",
+  "args": "-p photo-cleaner",
+  "exe": "target/release/PhotoCleaner.exe",
+  "maker": "copy",
+  "old": "132f9d1169859e0b24904563fb646c1d1ca1ba62",
+  "desktop_only": true,
+  "python": false,
+  "files": [
+   "Start.vbs",
+   "*.bat",
+   "config/settings.json"
+  ],
+  "old_id": "app.photo-cleaner"
+ },
+ {
+  "name": "Distortion-Analysis",
+  "label": "AIM検査データ",
+  "app_id": "nlm.aim-inspection",
+  "dir": "src-tauri",
+  "args": "",
+  "exe": "src-tauri/target/release/AimInspectionTool.exe",
+  "maker": "copy",
+  "old": "0b6d13739040ec652df976ebf0516d476ef221d4",
+  "desktop_only": false,
+  "python": false,
+  "files": [
+   "Start.vbs",
+   "*.bat"
+  ]
+ },
+ {
+  "name": "Ainputcollect",
+  "label": "Ainput収集",
+  "app_id": "nlm.ainput-collect",
+  "dir": "src-tauri",
+  "args": "",
+  "exe": "src-tauri/target/release/AinputCollect.exe",
+  "maker": "copy",
+  "old": "5246d3b14fe3b5fb4792d7b4a8a5538d6423de9b",
+  "desktop_only": true,
+  "python": false,
+  "files": [
+   "Start.vbs",
+   "*.bat",
+   "config"
+  ]
+ },
+ {
+  "name": "Coil_Packaging-Specifications",
+  "label": "コイル包装仕様",
+  "app_id": "CoilPackagingSpec",
+  "dir": "src-tauri",
+  "args": "",
+  "exe": "src-tauri/target/release/CoilPackagingSpec.exe",
+  "maker": "copy",
+  "old": "5b485228802aca626aab62676ab696f5132573da",
+  "desktop_only": false,
+  "python": false,
+  "files": [
+   "Start.vbs",
+   "*.bat",
+   "config"
+  ]
+ },
+ {
+  "name": "excel-format-converter",
+  "label": "作業標準書書式変換",
+  "app_id": "nlm.excel-format-converter",
+  "dir": "src-tauri",
+  "args": "",
+  "exe": "src-tauri/target/release/ExcelFormatConverter.exe",
+  "maker": "node",
+  "old": "35cd427978bfaecac5c6b9b5b103ce31914bfc1a",
+  "desktop_only": false,
+  "python": false
+ },
+ {
+  "name": "run-run-panic",
+  "label": "ドッジカオス",
+  "app_id": "dodge-chaos",
+  "dir": ".",
+  "args": "-p dodge-chaos",
+  "exe": "target/release/DodgeChaos.exe",
+  "maker": "copy",
+  "old": "1614f121751b86ce944f9aad4d14ceddd2b11130",
+  "desktop_only": false,
+  "python": false,
+  "files": [
+   "Start.vbs",
+   "*.bat",
+   "README.md",
+   "config/app.json",
+   "docs/*.md"
+  ]
+ },
+ {
+  "name": "inspection-data-gateway",
+  "label": "UF検査判定",
+  "app_id": "nlm.uf-kensa",
+  "dir": "src-tauri",
+  "args": "",
+  "exe": "src-tauri/target/release/UFKensa.exe",
+  "maker": "python",
+  "old": "1339e0277d08a9bc2ae786bbdc8557fd86524fc0",
+  "desktop_only": false,
+  "python": true,
+  "switching": true,
+  "only_rust_only": true
+ }
+]
