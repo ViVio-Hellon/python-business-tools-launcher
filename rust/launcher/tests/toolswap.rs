@@ -216,5 +216,12 @@ fn この_pc_だけ_広げる_取り消す() {
     toolswap::unspread(&e.p, &path, "nlm.db-viewer").unwrap();
     for s in [&s1, &s2] { sync::sync(s, &e.p.home, &text); assert_eq!((start(s).contract, start(s).start_command), (Contract::Legacy, old.start_command.clone())); }
     assert_eq!(s1.get_pc_setting(swaps::KEY).unwrap() + &s2.get_pc_setting(swaps::KEY).unwrap(), "");
+    // 広げたあと、ランチャーを起動し直さないまま取り消しても、広げた元の PC だけ残らない
+    let base = start(&s1);
+    swaps::add_pin(&s1, &base.app_id, toolswap::pin_for(&base, "nlm.db-viewer", &placed, Mode::Desktop)).unwrap();
+    toolswap::spread(&e.p, &s1, &path, "nlm.db-viewer").unwrap();
+    toolswap::unspread(&e.p, &path, "nlm.db-viewer").unwrap();
+    sync::sync(&s1, &e.p.home, &text);
+    assert_eq!((start(&s1).contract, start(&s1).start_command), (Contract::Legacy, old.start_command.clone()));
     let _ = fleet::this_pc();
 }

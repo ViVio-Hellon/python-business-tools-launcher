@@ -674,6 +674,13 @@ pub fn spread(p: &Placement, s: &Settings, master_path: &Path, app_id: &str) -> 
     let x = Spread { version: pin.version.clone(), exe: format!("app/tools/{wire}/{}/{name}", pin.version), wire_id: wire.to_string(), at: crate::now_text(),
                      before: Spread::parse(&mt.v1).filter(|b| b.version != pin.version).map(Box::new) };
     master_write::write_spread(master_path, mt.tool_no, &x.to_text()).map_err(|e| format!("ツール管理マスタに書けませんでした: {e}"))?;
+    // この PC の版も「全部の PC の版」に改める (起動し直す前に取り消しても、この PC だけ残らないように)。
+    // 書けなくても、次の起動でマスタに合わせて改まる
+    let mut w2 = swaps::Swaps::load(s);
+    if let Some(top) = w2.0.get_mut(app_id).and_then(|sw| sw.pins.last_mut()).filter(|t| t.version == x.version) {
+        top.shared = true;
+        let _ = w2.save(s);
+    }
     Ok(format!("「{}」の {} を、全部の PC に広げました。\n新しいランチャーの PC は、次にランチャーを起動したときから、この版になります。\n(いまのランチャーの PC は、変わりません){}\nマスタの写し: {}",
         sw.base.display_name, short(&pin.version), if notes.is_empty() { String::new() } else { format!("\n引き継いだ設定: {}", notes.join("、")) }, backup.display()))
 }
