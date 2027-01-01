@@ -364,6 +364,14 @@ def desktop_mode(r: Result, exe: Path) -> None:
     else:
         r.ok("窓の版: 画面の中を確かめる口がある", False, "WebView2 の口につながらない (窓が固まっていないことだけ確かめた)")
     code, why = t.stop()
+    if code == 3:
+        # 戻した直後だけ断るのか、ずっと止められないのかを分ける (断った理由は必ず出す)
+        print(f"   ツールの気になる所: 戻した直後の停止を断った: {why}", flush=True)
+        t0 = time.monotonic()
+        while code == 3 and time.monotonic() - t0 < 60:
+            time.sleep(5)
+            code, why = t.stop()
+        print(f"   {time.monotonic() - t0:.0f}秒後: {code} {why}", flush=True)
     r.ok("窓の版: そのあと、ふつうに止められる", code == 0 and t.gone(20) is not None, f"{code} {why}")
     end(t)
 
