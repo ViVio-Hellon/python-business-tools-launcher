@@ -23,8 +23,8 @@ from _isolation import LocalAreaTestCase, have_tk, have_tkinter, release_tk  # n
 
 from launcher import app_config, maintenance, restart_waiter, tool_master, tool_registry  # noqa: E402
 
-LOGIN, PC = "Xfa-Ngykonpo", "NLM-NGY-240638"
-ADMIN = ("Xfa-Admin", "NLM-NGY-999999")
+LOGIN, PC = "User-01", "PC-001"
+ADMIN = ("User-99", "PC-999")
 
 
 class UpdateTestCase(LocalAreaTestCase):

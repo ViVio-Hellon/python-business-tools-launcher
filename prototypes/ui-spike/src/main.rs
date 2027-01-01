@@ -162,8 +162,8 @@ fn fill_table(workbench: &Workbench) {
     let rows: Vec<PcRow> = (1..=PC_COUNT)
         .map(|n| PcRow {
             no: n as i32,
-            login: SharedString::from(format!("xfa-line{n:02}")),
-            pc: SharedString::from(format!("NLM-NGY-2406{n:02}")),
+            login: SharedString::from(format!("user-03{n:02}")),
+            pc: SharedString::from(format!("PC-{n:03}")),
             checks: ModelRc::new(VecModel::from(
                 (0..TOOL_COUNT).map(|c| (n + c) % 3 == 0).collect::<Vec<bool>>(),
             )),

@@ -48,8 +48,7 @@ jobs:
           if (Test-Path $out) { Get-Content $out -Encoding UTF8 } else { Write-Host 'no result file' }
           if ($p.ExitCode -ne 0) { throw "selftest (software) failed: exit $($p.ExitCode)" }
 
-      - name: Selftest - default renderer (OpenGL; runner has no GPU, result is recorded)
-        continue-on-error: true
+      - name: Selftest - default renderer (must pass too)
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'selftest-default.json'
           $p = Start-Process -FilePath target\release\ui-spike.exe -ArgumentList '--selftest', $out -PassThru -Wait

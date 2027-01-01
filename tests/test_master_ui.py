@@ -25,7 +25,7 @@ from launcher import distribution, tool_master, tool_registry  # noqa: E402
 from launcher.tool_master import MasterPc, MasterTool  # noqa: E402
 from launcher.tool_registry import Tool  # noqa: E402
 
-LOGIN, PC = "Xfa-Ngykonpo", "NLM-NGY-240638"
+LOGIN, PC = "User-01", "PC-001"
 
 
 @unittest.skipUnless(have_tk(), "tkinter と画面が要る")
@@ -234,8 +234,8 @@ class MasterTests(SettingsTestCase):
             self.assertEqual(dialog.rows, [])
             dialog.show_section("pcs")
             dialog.add_pc()
-            dialog.pc_rows[-1].login_var.set("Xfa-Ngyshizai")
-            dialog.pc_rows[-1].pc_var.set("NLM-NGY-250962")
+            dialog.pc_rows[-1].login_var.set("User-02")
+            dialog.pc_rows[-1].pc_var.set("PC-003")
             dialog.pc_rows[-1].note_var.set("倉庫右")
             dialog.save()
 
@@ -243,7 +243,7 @@ class MasterTests(SettingsTestCase):
         self.assertTrue(dialog.saved, self.errors)
         master = tool_master.read(self.path)
         self.assertEqual([(p.login_id, p.pc_name, p.note, p.tool_nos) for p in master.pcs],
-                         [("Xfa-Ngyshizai", "NLM-NGY-250962", "倉庫右", ())])
+                         [("User-02", "PC-003", "倉庫右", ())])
 
     def test_足したツールはこの端末の行に入る(self) -> None:
         self.use_master()

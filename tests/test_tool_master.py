@@ -26,7 +26,7 @@ from _isolation import LocalAreaTestCase  # noqa: E402
 from launcher import app_config, distribution, fileprobe, tool_master, tool_registry  # noqa: E402
 from launcher.tool_master import MasterPc, MasterTool  # noqa: E402
 
-LOGIN, PC = "Xfa-Ngykonpo", "NLM-NGY-240638"
+LOGIN, PC = "User-01", "PC-001"
 
 
 class MasterTestCase(LocalAreaTestCase):

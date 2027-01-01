@@ -25,7 +25,7 @@ from test_app_manager import ManagerTestCase  # noqa: E402
 from app_manager import State  # noqa: E402
 from launcher import maintenance, tool_master, tool_registry  # noqa: E402
 
-LOGIN, PC = "Xfa-Ngykonpo", "NLM-NGY-240638"
+LOGIN, PC = "User-01", "PC-001"
 
 
 class MasterTableTests(LocalAreaTestCase):
@@ -278,8 +278,8 @@ class ScreenTests(LocalAreaTestCase):
             app_id="nlm.nippou"))
         tool_master.save_pc(path, tool_master.MasterPc(0, login_id=LOGIN, pc_name=PC,
                                                        tool_nos=(number,)))
-        tool_master.save_pc(path, tool_master.MasterPc(0, login_id="Xfa-Ngyshizai",
-                                                       pc_name="NLM-NGY-250962",
+        tool_master.save_pc(path, tool_master.MasterPc(0, login_id="User-02",
+                                                       pc_name="PC-003",
                                                        tool_nos=(number,), note="倉庫右"))
         tool_master.begin_maintenance(path, "nlm.nippou", "日報")
         tool_master.report(path, "nlm.nippou", tool_master.BUSY, "保存中")
@@ -296,7 +296,7 @@ class ScreenTests(LocalAreaTestCase):
             # 残りの PC も止まったら「上書きしてかまいません」
             with mock.patch.object(dialog, "rows", return_value=[
                     (PC, LOGIN, "止めた", "", "", False),
-                    ("NLM-NGY-250962", "Xfa-Ngyshizai", "使っていない", "", "", False)]):
+                    ("PC-003", "User-02", "使っていない", "", "", False)]):
                 dialog.refresh()
             seen["done"] = (dialog.verdict.cget("text"), dialog.all_stopped)
             with mock.patch.object(settings_dialog.messagebox, "askyesno", return_value=True):
@@ -318,12 +318,12 @@ class ScreenTests(LocalAreaTestCase):
                                                   master_no=number)
         self.assertEqual([(r[0], r[2], r[5]) for r in seen["rows"]],
                          [(PC, "処理中 (待っています)", True),
-                          ("NLM-NGY-250962", "返事なし", False)])
+                          ("PC-003", "返事なし", False)])
         self.assertIn("処理中 (待っています) 1", seen["summary"])
         self.assertIn("返事なし 1", seen["summary"])
         self.assertIn("まだ上書きしないでください", seen["verdict"])
         self.assertIn(f"{PC} (処理中 (待っています))", seen["verdict"])
-        self.assertIn("NLM-NGY-250962 (返事なし)", seen["verdict"])
+        self.assertIn("PC-003 (返事なし)", seen["verdict"])
         self.assertIn("全 PC で止まりました (2 台)", seen["done"][0])
         self.assertTrue(seen["done"][1])
         self.assertTrue(dialog.ended)
@@ -342,7 +342,7 @@ class SettingsLookupTests(unittest.TestCase):
         from launcher.ui.settings_dialog import SettingsDialog
 
         mark = tool_master.Maintenance("nlm.nippou", "日報", "2026-11-03 15:02:00.000000",
-                                       "Xfa-Admin / PC-A", "", r"C:\T\nippou\start.bat")
+                                       "User-99 / PC-A", "", r"C:\T\nippou\start.bat")
         dialog = SettingsDialog.__new__(SettingsDialog)
         dialog._marks = lambda fresh=False: {"nlm.nippou": mark}
         row = mock.Mock()

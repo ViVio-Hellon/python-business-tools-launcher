@@ -29,8 +29,8 @@ from test_app_manager import ManagerTestCase  # noqa: E402
 from app_manager import State  # noqa: E402
 from launcher import maintenance, tool_master, tool_registry  # noqa: E402
 
-USER = ("xfa-line", "PC-B")
-ADMIN = ("Xfa-Admin", "PC-A")
+USER = ("user-03", "PC-B")
+ADMIN = ("User-99", "PC-A")
 
 
 class FlowTestCase(ManagerTestCase):
@@ -232,7 +232,7 @@ class ScreenFlowTests(FlowTestCase):
                 mock.patch.object(password, "_Prompt", prompt), \
                 mock.patch("launcher.distribution.verify_password", return_value=True):
             bar.on_select("nlm.nippou")
-        self.assertIn("Xfa-Admin / PC-A", ask.call_args.args[1], "誰が始めたかが出ません")
+        self.assertIn("User-99 / PC-A", ask.call_args.args[1], "誰が始めたかが出ません")
         self.assertIn("更新を終えました", info.call_args.args[1])
         self.assertEqual(tool_master.under_maintenance(self.path), {})
         bar._apply_maintenance(self.user_poll())

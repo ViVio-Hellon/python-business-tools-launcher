@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from launcher import paths  # noqa: E402
 
-FOLDER = "C:\\Users\\xfa-ngykonpo\\Desktop\\Python_Distribution\\コイルライン用\u3000包装仕様表示"
+FOLDER = "C:\\Users\\user-01\\Desktop\\Python_Distribution\\コイルライン用\u3000包装仕様表示"
 
 
 class _Windows:
@@ -83,7 +83,7 @@ class CallSiteTests(unittest.TestCase):
 
 
 
-SHARE = "\\\\nlmfangyshrd\\各課共有\\0130_日軽稲沢\\梱包課\\AIM\\【◎】_Python_Distribution"
+SHARE = "\\\\server-01\\各課共有\\0100_見本工場\\見本課\\道具\\【◎】_Python_Distribution"
 NEON = SHARE + "\\neon-coil-zero--claude-zealous-edison-x6vfes"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 

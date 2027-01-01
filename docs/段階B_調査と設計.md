@@ -56,7 +56,7 @@
 | ヘルスチェック・落ちたことに気づく・スリープ明けの猶予 | 維持 | 仕様書 §10 | test_sleep 8・test_resilience |
 | ハートビート（各 PC の「動いている・版」） | 維持 | 1.8.18 | test_launcher_update |
 | アイドル終了 | 対象外 | ツール側の機能。ランチャーには無い（仕様書 §10 の例は確認対象） | — |
-| 管理者パスワード（既定 nisk・pbkdf2_sha256 20万回・password.json） | 維持 | 同じファイルを読む（§4） | test_distribution 74 の一部 |
+| 管理者パスワード（既定あり・pbkdf2_sha256 20万回・password.json） | 維持 | 同じファイルを読む（§4） | test_distribution 74 の一部 |
 | 配布先フォルダと配布設定（settings.json・相対パス・その PC の設定が優先） | 維持 | 指示1 §10 追加 | test_distribution 74 |
 | ツール管理マスタ（共有 SQLite・PC×ツール・%DESKTOP% 置き換え） | 維持 | 指示1 §10 追加 | test_tool_master 31 |
 | 更新のため全PCで止める（印・返事・強制終了・3時間の外し忘れ） | 維持 | 指示1 §10 追加 | test_maintenance 18・test_update_flows 6 |
@@ -105,7 +105,7 @@
 | データ | 場所 | 読み方 | 書き方 |
 |---|---|---|---|
 | 設定DB | `%LOCALAPPDATA%\BusinessToolsLauncher\data\launcher.db` | rusqlite（SQLite 同梱）で同じ表を読む。列は**名前で**読む | 列を**足すだけ**（消さない・意味を変えない）。保存前に `backup\launcher_*.db` を作る（いまと同じ・最新 N 個） |
-| 管理者パスワード | `<ランチャー>\distribution\password.json` | 同じ形式（pbkdf2_sha256・20万回・salt/hash の16進）で確かめる。無ければ既定 `nisk` | 同じ形式で書く |
+| 管理者パスワード | `<ランチャー>\distribution\password.json` | 同じ形式（pbkdf2_sha256・20万回・salt/hash の16進）で確かめる。無ければ既定 （値は書きません） | 同じ形式で書く |
 | 配布先フォルダ | `<ランチャー>\distribution\settings.json` | 同じ項目（`EXPORT_FIELDS`）を読む。**知らない項目は読み飛ばす**（旧版もそうしている） | 足す項目は旧版が読み飛ばす名前にする |
 | ツール管理マスタ | 共有フォルダーの `launcher_ツール管理マスタ.sqlite3`（schema 3） | 列は名前で読む | 列を足すだけ。旧版は［保存］で**挙げた列だけ** UPDATE するので、足した列の値は消えない（確かめ済み: `tool_master._write_tool`） |
 | 各 PC の「動いている」 | `<マスタのフォルダー>\launcher_動作中\<PC名>.json` | 同じ形 | 同じ形（版の欄に Rust 版の版を書く） |

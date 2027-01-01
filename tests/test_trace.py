@@ -353,7 +353,7 @@ class LogNameTests(LocalAreaTestCase):
 
     def setUp(self) -> None:
         super().setUp()
-        patcher = mock.patch.dict(os.environ, {"COMPUTERNAME": "NLM-NGY-240638"})
+        patcher = mock.patch.dict(os.environ, {"COMPUTERNAME": "PC-001"})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.shared = self.work_root / "shared"
@@ -366,7 +366,7 @@ class LogNameTests(LocalAreaTestCase):
 
     def test_書くファイルの名前(self) -> None:
         day = time.strftime("%Y%m%d")
-        pc = "NLM-NGY-240638"
+        pc = "PC-001"
         self.assertEqual(trace.text_log_path(), self.folder / f"launcher_{pc}_{day}.log")
         self.assertEqual(logging_utils.log_file_path(), trace.text_log_path())
         self.assertEqual(trace.events_path().name, f"launcher_出来事_{pc}_{day[:6]}.csv")
@@ -384,7 +384,7 @@ class LogNameTests(LocalAreaTestCase):
         for name in mine:
             self.assertTrue(any(fnmatch.fnmatch(name, p) for p in patterns), name)
         theirs = ["launcher_LINE-PC02_20261024.log",
-                  "launcher_ツール出力_nlm.a_LINE-PC02.log", "nippou_動作記録_NLM-NGY-240638.log"]
+                  "launcher_ツール出力_nlm.a_LINE-PC02.log", "nippou_動作記録_PC-001.log"]
         for name in theirs:
             self.assertFalse(any(fnmatch.fnmatch(name, p) for p in patterns), name)
 
@@ -392,7 +392,7 @@ class LogNameTests(LocalAreaTestCase):
         path = Path(trace.incident("起動できなかった", tool=tool_registry.Tool(
             app_id="nlm.nippou", display_name="日報")))
         self.assertEqual(path.parent, self.folder)
-        self.assertRegex(path.name, r"^launcher_障害記録_NLM-NGY-240638_"
+        self.assertRegex(path.name, r"^launcher_障害記録_PC-001_"
                                     r"\d{8}_\d{6}_日報_起動できなかった\.txt$")
         self.assertEqual(trace.recent_incidents(), [path])
 
@@ -405,11 +405,11 @@ class LogNameTests(LocalAreaTestCase):
     def test_前の場所の最近の障害記録も読む(self) -> None:
         """入れ替えた直後でも、［詳細］から最近の記録が消えない (決まり 4)。"""
         root = app_config.local_dir("logs")
-        olds = [self.shared / "NLM-NGY-240638" / "incidents" / "20261022_101010_日報_古い.txt",
+        olds = [self.shared / "PC-001" / "incidents" / "20261022_101010_日報_古い.txt",
                 root / "incidents" / "20261022_101011_看板_古い.txt",
                 self.shared / "業務ツール統合ランチャー"
-                / "業務ツール統合ランチャー_障害記録_NLM-NGY-240638_20261023_1_a_b.txt",
-                root / "業務ツール統合ランチャー_障害記録_NLM-NGY-240638_20261023_2_a_b.txt"]
+                / "業務ツール統合ランチャー_障害記録_PC-001_20261023_1_a_b.txt",
+                root / "業務ツール統合ランチャー_障害記録_PC-001_20261023_2_a_b.txt"]
         for path in olds:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("x", encoding="utf-8")
