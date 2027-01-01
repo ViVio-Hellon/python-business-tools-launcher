@@ -1,0 +1,84 @@
+name: screen-life
+
+# What happens to each tool when its screen goes to the background, is minimized, or is closed (contract v1, section 10).
+# Every tool with a browser version (the four tools still being moved to Rust included, and their branch "rust-only" when it exists);
+# tools with a window only: the minimized window. Waiting times are the tools' own values.
+#   Run again after the move is finished: Actions -> screen-life -> Run workflow (tools: switching = only the four, all = every tool)
+# inspection-data-gateway is private: it is included only when it can be read (public, or the secret TOOLS_READ_TOKEN is set).
+# Its files are never uploaded from here.
+on:
+  workflow_dispatch:
+    inputs:
+      tools:
+        type: choice
+        description: which tools
+        options: [all, switching]
+        default: all
+  push:
+    branches: [claude/web-app-foundation-spec-mtk7zk]
+    paths:
+      - "rust/compat/screen_life.py"
+      - "rust/compat/cdp.py"
+      - "rust/compat/tool_list.json"
+      - ".github/workflows/screen-life.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        env:
+          TOOLS_READ_TOKEN: ${{ secrets.TOOLS_READ_TOKEN }}
+        run: python3 rust/compat/tool_dist.py matrix ${{ inputs.tools == 'switching' && 'life-switching' || 'life' }} | tee -a "$GITHUB_OUTPUT"
+
+  life:
+    needs: list
+    name: life (${{ matrix.tool.name }} ${{ matrix.tool.kind }})
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.list.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ViVio-Hellon/${{ matrix.tool.name }}
+          ref: ${{ matrix.tool.ref }}
+          token: ${{ secrets.TOOLS_READ_TOKEN || github.token }}
+          path: tool
+      - run: git -C tool log -1 --format="%h %cs"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tool/${{ matrix.tool.dir }}
+          shared-key: tool-${{ matrix.tool.name }}-${{ matrix.tool.kind }}
+      - name: Build the exe
+        working-directory: tool/${{ matrix.tool.dir }}
+        run: |
+          cargo build --release ${{ matrix.tool.args }}
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+      - name: Put the exe into the tool folder
+        run: |
+          python -m pip install -q websocket-client
+          if (Test-Path tool/requirements.txt) { python -m pip install -q -r tool/requirements.txt }
+          Copy-Item tool/${{ matrix.tool.exe }} tool/
+      - name: Background, minimize, close
+        timeout-minutes: 60
+        run: |
+          python rust/compat/screen_life.py ${{ matrix.tool.name }} tool tool "$env:RUNNER_TEMP/life.json"
+          if ($LASTEXITCODE -ne 0) { throw "some checks failed" }

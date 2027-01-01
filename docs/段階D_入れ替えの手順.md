@@ -74,3 +74,11 @@
 | 5 | 実際の共有DB・Access・Excel・プリンターを使う操作 | 実機待ち |
 | 6 | WebView2 の無い PC があるか | 実機待ち |
 | 7 | 全部の PC に広げる・取り消す | 実機待ち |
+
+## 7. 「裏・最小化・閉じる」の試験 (Actions の screen-life)
+画面を裏に回す・最小化する・閉じるで、ツールが終わったり使えなくなったりしないかを、ツールの値のままで確かめます (連携契約 v1 §10)。
+
+- 対象: ブラウザ版のあるツール全部 (切り替え中の all-tools・Coil-tools・python-web-tools・inspection-data-gateway も)。窓の版は全ツール (最小化して5分)
+- 裏の画面を待つ長さ: 12時間。all-tools は7日。actuals-dashboard・RNEConverter・inspection-data-gateway は終わらない。この長さそのものは待たず、9分 + ソースの値で確かめる
+- **切り替えが全部終わったら、もう一度流す**: Actions →「screen-life」→ Run workflow → `tools` を `switching` (切り替え中の4本だけ) か `all`。ブランチ `rust-only` があれば、それも一緒に試す
+- inspection-data-gateway は非公開なので、このリポジトリの Actions からは読めない。読めないときは警告を出して、その回の試験に入れない。入れるには、公開に戻すか、読むだけの鍵をこのリポジトリの Secrets に `TOOLS_READ_TOKEN` の名前で入れる (EXE やソースは成果物に出さない)

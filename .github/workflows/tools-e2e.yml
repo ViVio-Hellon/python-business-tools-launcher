@@ -56,7 +56,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: tool/${{ matrix.tool.dir }}
-          key: ${{ matrix.tool.name }}-${{ matrix.tool.kind }}
+          shared-key: tool-${{ matrix.tool.name }}-${{ matrix.tool.kind }}
       - name: Build the exe
         working-directory: tool/${{ matrix.tool.dir }}
         run: |

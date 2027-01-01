@@ -15,7 +15,11 @@
    "*.bat",
    "README.md"
   ],
-  "old_id": "app.all-lines-graph-analysis"
+  "old_id": "app.all-lines-graph-analysis",
+  "life": {
+   "hidden": "12時間",
+   "close_exit": null
+  }
  },
  {
   "name": "actuals-dashboard",
@@ -34,7 +38,11 @@
    "config",
    "README.md"
   ],
-  "as_name": "倉入実績集計.exe"
+  "as_name": "倉入実績集計.exe",
+  "life": {
+   "hidden": "なし",
+   "close_exit": null
+  }
  },
  {
   "name": "db-viewer",
@@ -46,7 +54,11 @@
   "maker": "node",
   "old": "f142a8bc0c72fde23ae92b07b7ab75cc6357f282",
   "desktop_only": false,
-  "python": false
+  "python": false,
+  "life": {
+   "hidden": "12時間",
+   "close_exit": null
+  }
  },
  {
   "name": "excel-layout-csv-converter",
@@ -65,7 +77,11 @@
    "config",
    "docs",
    "README.md"
-  ]
+  ],
+  "life": {
+   "hidden": "12時間",
+   "close_exit": null
+  }
  },
  {
   "name": "Coil-tools",
@@ -78,7 +94,11 @@
   "old": "9cd642c5e69c682acaad6d3996cd6ea2626c5bd8",
   "desktop_only": false,
   "python": true,
-  "switching": true
+  "switching": true,
+  "life": {
+   "hidden": "12時間",
+   "close_exit": null
+  }
  },
  {
   "name": "python-web-tools",
@@ -91,7 +111,11 @@
   "old": "c2b3b3e832d118671f05df9f1e6147d3ebc99e47",
   "desktop_only": false,
   "python": true,
-  "switching": true
+  "switching": true,
+  "life": {
+   "hidden": "12時間",
+   "close_exit": null
+  }
  },
  {
   "name": "all-tools",
@@ -104,7 +128,11 @@
   "old": "21d7ed693ecf2bdd5f7025f25d567278ebdce6d3",
   "desktop_only": false,
   "python": true,
-  "switching": true
+  "switching": true,
+  "life": {
+   "hidden": "7日",
+   "close_exit": null
+  }
  },
  {
   "name": "RNEConverter",
@@ -116,7 +144,11 @@
   "maker": "rne",
   "old": "b52ad442fbf9005a34cbf7a22f50daad607fc5a7",
   "desktop_only": false,
-  "python": false
+  "python": false,
+  "life": {
+   "hidden": "なし",
+   "close_exit": null
+  }
  },
  {
   "name": "Display-file-list",
@@ -128,7 +160,11 @@
   "maker": "ps1",
   "old": "500e70917c9eed616822bf7acb485a4351eeafe4",
   "desktop_only": false,
-  "python": false
+  "python": false,
+  "life": {
+   "hidden": "12時間",
+   "close_exit": null
+  }
  },
  {
   "name": "photo-cleaner",
@@ -162,7 +198,11 @@
   "files": [
    "Start.vbs",
    "*.bat"
-  ]
+  ],
+  "life": {
+   "hidden": "12時間",
+   "close_exit": null
+  }
  },
  {
   "name": "Ainputcollect",
@@ -196,7 +236,11 @@
    "Start.vbs",
    "*.bat",
    "config"
-  ]
+  ],
+  "life": {
+   "hidden": "12時間",
+   "close_exit": null
+  }
  },
  {
   "name": "excel-format-converter",
@@ -208,7 +252,11 @@
   "maker": "node",
   "old": "35cd427978bfaecac5c6b9b5b103ce31914bfc1a",
   "desktop_only": false,
-  "python": false
+  "python": false,
+  "life": {
+   "hidden": "12時間",
+   "close_exit": null
+  }
  },
  {
   "name": "run-run-panic",
@@ -227,7 +275,11 @@
    "README.md",
    "config/app.json",
    "docs/*.md"
-  ]
+  ],
+  "life": {
+   "hidden": "12時間",
+   "close_exit": null
+  }
  },
  {
   "name": "inspection-data-gateway",
@@ -241,6 +293,11 @@
   "desktop_only": false,
   "python": true,
   "switching": true,
-  "only_rust_only": true
+  "only_rust_only": true,
+  "life": {
+   "hidden": "なし",
+   "close_exit": null
+  },
+  "work_ref": "claude/hopeful-newton-lc006l"
  }
 ]

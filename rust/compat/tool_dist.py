@@ -1,6 +1,6 @@
 """本物のツールの「配る zip」を作る (Actions の tools-e2e)。ツールのリポジトリは変えず、そのツール自身の決まり (配る形) で並べる。
 
-    python tool_dist.py matrix                                 作るツールの一覧を GitHub Actions の matrix の JSON で出す
+    python tool_dist.py matrix [kit|life|life-switching]       作るツールの一覧を GitHub Actions の matrix の JSON で出す
     python tool_dist.py make <名前> <ソース> <zip を置く所> [rust-only]    配るフォルダーを作り、確かめて zip にする
     python tool_dist.py check <zip の置き場> <JSON の置き場>   全部そろっているか (欠けていたら失敗)。一覧の表を出す
 
@@ -9,10 +9,12 @@ matrix は、いまの既定ブランチと、Python を取り除いたブラン
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -24,13 +26,36 @@ MARK = b"launcher-protocol"
 ENTRIES = ("launcher_check.bat", "launcher_stop.bat")
 
 
-def matrix() -> None:
+def heads(name: str) -> str | None:
+    """ブランチの一覧。読めない (非公開で、読む鍵も無い) ときは None"""
+    token = os.environ.get("TOOLS_READ_TOKEN", "")
+    url = f"https://{'x-access-token:' + token + '@' if token else ''}github.com/{OWNER}/{name}"
+    for _ in range(3):
+        p = subprocess.run(["git", "ls-remote", "--heads", url], capture_output=True, text=True, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+        if p.returncode == 0:
+            return p.stdout
+        time.sleep(3)
+    return None
+
+
+def matrix(what: str = "kit") -> None:
+    """kit: 現場用の一式に入れるもの / life: 裏・最小化・閉じるの試験 (全部) / life-switching: そのうち切り替え中の4本だけ"""
     out = []
     for t in LIST:
-        url = f"https://github.com/{OWNER}/{t['name']}"
-        refs = subprocess.run(["git", "ls-remote", "--heads", url], capture_output=True, text=True, check=True).stdout
+        if what == "life-switching" and not t.get("switching"):
+            continue
+        refs = heads(t["name"])
         base = {k: t[k] for k in ("name", "dir", "args", "exe")}
-        if not t.get("only_rust_only"):
+        if refs is None:
+            if t.get("switching") and (what != "kit"):
+                print(f"::warning::{t['label']} ({t['name']}) は非公開で読めないため、この回の試験に入っていません")
+                continue
+            if t.get("only_rust_only"):
+                continue
+            raise SystemExit(f"読めません: {t['name']}")
+        if what != "kit" and t.get("work_ref") and f"refs/heads/{t['work_ref']}\n" in refs:
+            out.append(base | {"ref": t["work_ref"], "kind": "main"})
+        elif not t.get("only_rust_only"):
             out.append(base | {"ref": "", "kind": "main"})
         if "refs/heads/rust-only\n" in refs:
             out.append(base | {"ref": "rust-only", "kind": "rust-only"})
@@ -136,7 +161,7 @@ def check(folder: Path, info: Path) -> None:
 if __name__ == "__main__":
     op, *a = sys.argv[1:]
     if op == "matrix":
-        matrix()
+        matrix(*a)
     elif op == "make":
         make(a[0], Path(a[1]), Path(a[2]).resolve(), a[3] if len(a) > 3 else "main")
     else:

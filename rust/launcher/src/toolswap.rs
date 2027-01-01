@@ -89,7 +89,7 @@ fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut n = 0;
     loop {
         match std::fs::rename(from, to) {
-            Err(_) if n < 20 && from.exists() && !to.exists() => { n += 1; std::thread::sleep(Duration::from_millis(250)); }
+            Err(_) if n < 60 && from.exists() && !to.exists() => { n += 1; std::thread::sleep(Duration::from_millis(500)); }
             r => return r,
         }
     }
