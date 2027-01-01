@@ -32,6 +32,8 @@ pub struct MasterTool {
     pub contract: String,
     /// 契約 v1 の使うモード ("desktop" / "browser")
     pub launch_mode: String,
+    /// 全部の PC に広げた新しい版 (`swaps::Spread` の JSON)。新しいランチャーだけが読む。空なら広げていない
+    pub v1: String,
 }
 
 impl MasterTool {
@@ -122,7 +124,7 @@ pub fn read(path: &Path) -> Result<Master> {
         let names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
         let has = |n: &str| names.iter().any(|c| c == n);
         let (a, sa, p, sm, ui) = (has("app_id"), has("start_args"), has("port"), has("stop_method"), has("ui_mode"));
-        let (ct, lm) = (has("contract"), has("launch_mode"));
+        let (ct, lm, v1) = (has("contract"), has("launch_mode"), has("v1"));
         master.tools = stmt
             .query_map([], |r| {
                 Ok(MasterTool {
@@ -138,6 +140,7 @@ pub fn read(path: &Path) -> Result<Master> {
                     ui_mode: if ui { r.get("ui_mode")? } else { None },
                     contract: if ct { r.get("contract")? } else { String::new() },
                     launch_mode: if lm { r.get("launch_mode")? } else { String::new() },
+                    v1: if v1 { r.get("v1")? } else { String::new() },
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;

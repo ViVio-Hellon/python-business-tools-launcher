@@ -1,6 +1,6 @@
 [package]
 name = "launcher"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 edition = "2021"
 publish = false
 description = "業務ツール統合ランチャー (Rust 版) の画面の無い部分"
@@ -24,6 +24,8 @@ hex = "0.4"
 csv = "1.4"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 getrandom = "0.3"
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
+encoding_rs = "0.8"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = [
@@ -37,6 +39,7 @@ windows = { version = "0.101", features = [
     "Win32_System_Console",
     "Win32_Storage_FileSystem",
     "Win32_Security",
+    "Win32_System_Registry",
 ] }
 
 [dev-dependencies]

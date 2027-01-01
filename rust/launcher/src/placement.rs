@@ -81,6 +81,20 @@ impl Placement {
         self.shared_app_dir().join("current.txt")
     }
 
+    /// 新しい版のツールを置くフォルダーの親 (`<ホーム>\app\tools`)。ツールはこれまでと同じく共有から動かす
+    /// (設定を自分のフォルダーの config に持ち、全部の PC で共有するツールがあるため。ローカルには写さない)
+    pub fn shared_tools_dir(&self) -> PathBuf {
+        self.shared_app_dir().join("tools")
+    }
+    /// そのツールのその版のフォルダー
+    pub fn tool_version_dir(&self, app_id: &str, version: &str) -> PathBuf {
+        self.shared_tools_dir().join(app_id).join(version)
+    }
+    /// ツールを入れ替える前の、手元の設定や DB の写し (`<ローカル>\backup\tools`)
+    pub fn tool_backup_dir(&self) -> PathBuf {
+        self.backup_dir().join("tools")
+    }
+
     // --- ローカル ---------------------------------------------------------
     pub fn local_dir(&self, name: &str) -> PathBuf {
         assert!(LOCAL_SUBDIRS.contains(&name), "未知のローカル領域: {name}");

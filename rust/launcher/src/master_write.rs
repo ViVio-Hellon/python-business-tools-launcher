@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS pc_tools (
     PRIMARY KEY (pc_no, tool_no)
 );";
 
-const TOOL_COLUMNS: [(&str, &str); 7] = [
+const TOOL_COLUMNS: [(&str, &str); 8] = [
     ("app_id", "TEXT NOT NULL DEFAULT ''"),
     ("start_args", "TEXT"),
     ("port", "INTEGER"),
@@ -79,6 +79,7 @@ const TOOL_COLUMNS: [(&str, &str); 7] = [
     // Rust 版が足す列。既定は legacy (登録済みのツールは旧方式のまま)
     ("contract", "TEXT NOT NULL DEFAULT 'legacy'"),
     ("launch_mode", "TEXT NOT NULL DEFAULT ''"),
+    ("v1", "TEXT NOT NULL DEFAULT ''"),
 ];
 
 fn now() -> String {
@@ -188,6 +189,19 @@ fn write_tool(c: &Connection, t: &MasterTool, order_no: i64) -> Result<i64> {
                 t.ui_mode, now(), user, order_no, contract, t.launch_mode.trim()],
     )?;
     Ok(c.last_insert_rowid())
+}
+
+/// 全部の PC に広げる / 取り消す (`v1` の列だけを書く。起動ファイルなどほかの列は変えない)
+pub fn write_spread(path: &Path, tool_no: i64, v1: &str) -> Result<()> {
+    if !path.is_file() {
+        return Err(Error::Invalid(format!("ツール管理マスタがありません: {}", path.display())));
+    }
+    ensure(path)?;
+    let n = open(path)?.execute("UPDATE tools SET v1 = ?, updated_at = ?, updated_by = ? WHERE tool_no = ?", params![v1, now(), fleet::this_pc().0, tool_no])?;
+    if n != 1 {
+        return Err(Error::Invalid("マスタのツールの行が見つかりません".into()));
+    }
+    Ok(())
 }
 
 /// ［設定］の［保存］。Python 版 `write_catalog` と同じ決まり:

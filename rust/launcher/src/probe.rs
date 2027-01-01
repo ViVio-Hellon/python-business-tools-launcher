@@ -232,6 +232,32 @@ pub fn sniff_port(folder: &Path) -> i64 {
     0
 }
 
+/// exe の版情報の番号 (`1.2.3.0`)。読めなければ空
+pub fn file_version(entry: &Path) -> String {
+    #[cfg(windows)]
+    unsafe {
+        use windows::core::HSTRING;
+        use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO};
+        let path = HSTRING::from(entry.as_os_str());
+        let size = GetFileVersionInfoSizeW(&path, None);
+        if size == 0 { return String::new(); }
+        let mut buf = vec![0u8; size as usize];
+        if GetFileVersionInfoW(&path, Some(0), size, buf.as_mut_ptr() as *mut _).is_err() { return String::new(); }
+        let mut ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut len = 0u32;
+        if !VerQueryValueW(buf.as_ptr() as *const _, &HSTRING::from("\\"), &mut ptr, &mut len).as_bool() || (len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>() {
+            return String::new();
+        }
+        let i = std::ptr::read_unaligned(ptr as *const VS_FIXEDFILEINFO);
+        return format!("{}.{}.{}.{}", i.dwFileVersionMS >> 16, i.dwFileVersionMS & 0xffff, i.dwFileVersionLS >> 16, i.dwFileVersionLS & 0xffff);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = entry;
+        String::new()
+    }
+}
+
 /// exe の版情報の名前 (FileDescription)。読めなければ空
 pub fn file_description(entry: &Path) -> String {
     #[cfg(windows)]

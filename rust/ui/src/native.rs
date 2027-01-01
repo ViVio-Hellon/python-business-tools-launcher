@@ -107,6 +107,38 @@ pub fn pick_entry_file(owner: Option<&slint::Window>, start_dir: &str) -> Option
     }
 }
 
+/// 入れ替えるツールの zip を選ぶ
+pub fn pick_zip(owner: Option<&slint::Window>, start_dir: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
+    unsafe {
+        use windows::core::PWSTR;
+        use windows::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW};
+        let filter: Vec<u16> = "ツールの zip (*.zip)\0*.zip\0\0".encode_utf16().collect();
+        let dir: Vec<u16> = start_dir.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut buf = vec![0u16; 4096];
+        let mut ofn = OPENFILENAMEW {
+            lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+            hwndOwner: owner.and_then(hwnd_of).unwrap_or_default(),
+            lpstrFilter: windows::core::PCWSTR(filter.as_ptr()),
+            lpstrFile: PWSTR(buf.as_mut_ptr()),
+            nMaxFile: buf.len() as u32,
+            lpstrInitialDir: windows::core::PCWSTR(dir.as_ptr()),
+            Flags: OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+            ..Default::default()
+        };
+        if GetOpenFileNameW(&mut ofn).as_bool() {
+            let len = buf.iter().position(|c| *c == 0).unwrap_or(0);
+            return Some(PathBuf::from(String::from_utf16_lossy(&buf[..len])));
+        }
+        None
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (owner, start_dir);
+        None
+    }
+}
+
 /// マスタのファイル (.sqlite3 / .sqlite / .db) を選ぶ
 pub fn pick_master_file(owner: Option<&slint::Window>, start_dir: &str) -> Option<PathBuf> {
     #[cfg(windows)]

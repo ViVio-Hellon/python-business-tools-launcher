@@ -1,6 +1,6 @@
 [package]
 name = "launcher-ui"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 edition = "2021"
 publish = false
 description = "業務ツール統合ランチャー Rust 版の画面 (C5)。Slint 1.19.1 (Royalty-free License 2.0)"

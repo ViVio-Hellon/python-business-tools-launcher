@@ -98,8 +98,8 @@ pub const POSITIONS: [&str; 7] = ["画面中央", "左上", "中央上", "右上
 
 /// バーの見本 (mode: bar4-idle / bar4-running / bar17 / bar-select)。ボタンに並べる数は `fit` 個 (残りは ▼)
 pub fn configure_bar(w: &crate::BarWindow, mode: &str, fit: usize) {
-    w.set_version("v2.0.0-alpha.1".into());
-    w.set_window_title("業務ツール統合ランチャー v2.0.0-alpha.1".into());
+    w.set_version(concat!("v", env!("CARGO_PKG_VERSION")).into());
+    w.set_window_title(concat!("業務ツール統合ランチャー v", env!("CARGO_PKG_VERSION")).into());
     match mode {
         "bar4-running" => {
             let t = bar_tools_n(4, &[1], &[]);
@@ -137,7 +137,7 @@ pub fn configure_bar(w: &crate::BarWindow, mode: &str, fit: usize) {
 /// 設定画面の見本 (mode: settings-tools / settings-tools-v1 / settings-pcs / settings-pcs-scrolled / settings-local / settings-records / settings-password)
 pub fn configure_settings(w: &crate::SettingsWindow, mode: &str) {
     let n = 17;
-    w.set_window_title("業務ツール統合ランチャー v2.0.0-alpha.1 - 設定".into());
+    w.set_window_title(concat!("業務ツール統合ランチャー v", env!("CARGO_PKG_VERSION"), " - 設定").into());
     w.set_footer(FOOTER.into());
     w.set_tools_intro("全PCで同じツールの一覧です (ツール管理マスタに書きます)。どのPCに出すかは［PCごとの表示］で決めます。一覧で選ぶと右に詳しい設定が出ます。".into());
     w.set_tools(tool_items(n));

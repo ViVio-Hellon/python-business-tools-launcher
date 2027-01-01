@@ -50,6 +50,24 @@ fn main() {
         }
         return;
     }
+    // ツールの入れ替え・戻し・広げる (bat から)。答えはいつも <ローカル>\logs\tool_swap_result.txt にも残す
+    if let Some(action) = launcher_ui::swap_ui::ACTIONS.iter().find(|a| flag(a)) {
+        let quiet = flag("--quiet");
+        launcher_ui::app::QUIET.store(quiet, std::sync::atomic::Ordering::Relaxed);
+        // 引数の名前と、その値を除いた残り = bat に重ねた (または渡した) ファイル
+        let mut files = Vec::new();
+        let mut it = args.iter();
+        while let Some(a) = it.next() {
+            if ["--home", "--local", "--choose"].contains(&a.as_str()) { it.next(); } else if !a.starts_with("--") { files.push(PathBuf::from(a)); }
+        }
+        let r = launcher_ui::swap_ui::run(&opts, action, &files, value("--choose").as_deref());
+        let (m, code) = match r { Ok(m) => (m, 0), Err(m) => (m, 1) };
+        let local = opts.local.clone().unwrap_or_else(launcher::placement::default_local_root);
+        let _ = std::fs::create_dir_all(local.join("logs"));
+        let _ = std::fs::write(local.join("logs").join("tool_swap_result.txt"), &m);
+        if !quiet { launcher_ui::native::message_box(launcher_ui::app::NAME, &m, false); }
+        std::process::exit(code);
+    }
     if let Err(message) = launcher_ui::app::run(opts) {
         launcher_ui::app::fatal(&message);
         std::process::exit(1);

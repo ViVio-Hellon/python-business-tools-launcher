@@ -206,7 +206,12 @@ pub fn close_running_launcher(lock: &Path, question: &str) -> Result<(), String>
     if ask_blocking(question, &["いいえ", "はい"]) != 1 {
         return Err("やめました (いまのランチャーはそのままです)。".into());
     }
-    let id = Identity::of(info.pid).filter(|_| guard::holder_alive(&info)).ok_or("いまのランチャーを確かめられませんでした")?;
+    close_launcher_now(&info)
+}
+
+/// 閉じてよいと聞いたあとで、動いているランチャーを閉じる (ロックの記録と、起動時刻で同じものと確かめてから)
+pub fn close_launcher_now(info: &guard::LockInfo) -> Result<(), String> {
+    let id = Identity::of(info.pid).filter(|_| guard::holder_alive(info)).ok_or("いまのランチャーを確かめられませんでした")?;
     launcher::process::close_windows(id.pid);
     let end = Instant::now() + Duration::from_secs(5);
     while id.still_same() && Instant::now() < end { std::thread::sleep(Duration::from_millis(200)); }
@@ -218,7 +223,7 @@ pub fn close_running_launcher(lock: &Path, question: &str) -> Result<(), String>
 }
 
 /// 試験のときだけ: 途中で失敗させる (守りの試験。BTL_TEST_FAIL=<場所>)。ふだんは何もしない
-fn test_fail(point: &str) -> Result<(), String> {
+pub fn test_fail(point: &str) -> Result<(), String> {
     if std::env::var("BTL_TEST_FAIL").map(|v| v == point).unwrap_or(false) {
         return Err(format!("(試験) {point} で止めました"));
     }
@@ -276,6 +281,9 @@ pub fn switch_this_pc(opts: &Options, back: bool) -> Result<String, String> {
     }
     // --- ここから変える。失敗したら、変えたものを元に戻す ---
     let mut changed: Vec<(String, String)> = Vec::new();
+    // もう一度行ったとき (新しい版のランチャーへ上げるときなど) も、はじめの入れ替えの記録を残す (戻せるように)
+    let first: Vec<(String, String)> = std::fs::read_to_string(&record).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let was_local = std::fs::read_to_string(p.local_app_dir().join("current_local.txt")).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     let result = (|| -> Result<(), String> {
         deploy::set_local_current(&p, Some(&version))?;
         for lnk in shortcut_candidates() {
@@ -298,7 +306,9 @@ pub fn switch_this_pc(opts: &Options, back: bool) -> Result<String, String> {
         let bat = format!("@echo off\r\nrem この PC を、いまのランチャー (Python 版) に戻します (共有につながらないときも、戻す設定だけはできます)\r\nstart \"\" /wait \"%~dp0{}\" --switch-back --home \"{}\" %*\r\nexit /b %errorlevel%\r\n", deploy::EXE, raw_home.display());
         let (enc, _, _) = encoding_cp932(&bat);
         std::fs::write(keep.join("この PC を元のランチャーに戻す.bat"), enc).map_err(|e| e.to_string())?;
-        std::fs::write(&record, serde_json::to_string_pretty(&changed).unwrap()).map_err(|e| e.to_string())?;
+        let mut all = first.clone();
+        all.extend(changed.iter().filter(|(l, _)| !first.iter().any(|(f, _)| f == l)).cloned());
+        std::fs::write(&record, serde_json::to_string_pretty(&all).unwrap()).map_err(|e| e.to_string())?;
         Ok(())
     })();
     if let Err(e) = result {
@@ -307,11 +317,11 @@ pub fn switch_this_pc(opts: &Options, back: bool) -> Result<String, String> {
             let l = PathBuf::from(lnk);
             if target.is_empty() { let _ = std::fs::remove_file(&l); } else { native::set_shortcut_target(&l, Path::new(target)); }
         }
-        let _ = deploy::set_local_current(&p, None);
-        let _ = std::fs::remove_file(&record);
+        let _ = deploy::set_local_current(&p, was_local.as_deref());
+        if first.is_empty() { let _ = std::fs::remove_file(&record); } else { let _ = std::fs::write(&record, serde_json::to_string_pretty(&first).unwrap()); }
         let mut note = String::new();
         if python_was_running {
-            start_vbs(&old_vbs);
+            start_vbs(if was_local.is_some() { &new_vbs } else { &old_vbs });
             if !wait_for_launcher(&lock, 60) { note = "\nいまのランチャーの起動を確かめられませんでした。手で起動してください。".into(); }
         }
         return Err(format!("入れ替えの途中で止まりました ({e})。\n変えたもの (ショートカット・この PC だけの版) は元に戻しました。{note}"));
@@ -325,6 +335,11 @@ pub fn switch_this_pc(opts: &Options, back: bool) -> Result<String, String> {
 
 fn switch_back(p: &Placement, lock: &Path, record: &Path, old_vbs: &Path, reachable: bool) -> Result<String, String> {
     close_running_launcher(lock, "新しいランチャーが動いています。\n元のランチャーに戻すため、閉じてよいですか?\n(ツールは止めません)")?;
+    // ツールを入れ替えてあれば、元の行 (前の版・前の方式) に直してから渡す。入れ替えの記録は残す (また新しいランチャーにすると続きから使える)
+    if p.settings_db().is_file() {
+        Settings::open(&p.settings_db()).and_then(|s| launcher::swaps::restore_bases(&s))
+            .map_err(|e| format!("ツールの設定を前の版に戻せませんでした ({e})。\nランチャーは戻していません。もう一度ためしてください。"))?;
+    }
     let changed: Vec<(String, String)> = std::fs::read_to_string(record).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let mut restored = 0;
     for (lnk, target) in &changed {
@@ -359,12 +374,16 @@ fn encoding_cp932(text: &str) -> (Vec<u8>, (), ()) {
     (text.as_bytes().to_vec(), (), ())
 }
 
+/// 共有の app\ の直下に置くファイル
+pub const SHARE_FILES: [&str; 7] = ["Start.vbs", "この PC を新しいランチャーにする.bat", "この PC を元のランチャーに戻す.bat",
+    "ツールを入れ替える.bat", "ツールを元に戻す.bat", "ツールを全部のPCに広げる.bat", "ツールを全部のPCで元に戻す.bat"];
+
 /// 段階D の「0. 共有フォルダーに置く」: zip を展開した所 (`from`) から、共有のランチャーのフォルダーの app\ へ置く。
 /// 置き場所は自動で見つけ (見つからないときだけ選ぶ窓)、「ここに置いてよいですか?」と聞いてから置く。
-/// 足すのは app\ の中だけ (版のフォルダー・manifest.txt・pilot.txt・Start.vbs・2つの bat)。いまの Start.vbs・マスタ・設定DB は変えない。
+/// 足すのは app\ の中だけ (版のフォルダー・manifest.txt・pilot.txt・Start.vbs・bat)。いまの Start.vbs・マスタ・設定DB は変えない。
 /// app\current.txt は作らない。途中で失敗したら、この回に足したものを片付ける。もう一度実行しても壊れない
 pub fn place_on_share(opts: &Options, from: &Path) -> Result<String, String> {
-    let need = [deploy::EXE, "launcher-waiter.exe", "Start.vbs", "この PC を新しいランチャーにする.bat", "この PC を元のランチャーに戻す.bat"];
+    let need: Vec<&str> = [deploy::EXE, "launcher-waiter.exe"].iter().chain(SHARE_FILES.iter()).cloned().collect();
     let missing: Vec<&str> = need.iter().filter(|n| !from.join(n).is_file()).cloned().collect();
     if !missing.is_empty() {
         return Err(format!("zip の中のファイルが足りません: {}\nzip をもう一度、全部展開してください。", missing.join("、")));
@@ -405,7 +424,7 @@ pub fn place_on_share(opts: &Options, from: &Path) -> Result<String, String> {
             added.push(target.clone());
         }
         test_fail("place")?;
-        for n in ["Start.vbs", "この PC を新しいランチャーにする.bat", "この PC を元のランチャーに戻す.bat"] {
+        for n in SHARE_FILES {
             let to = app.join(n);
             let fresh = !to.exists();
             std::fs::copy(from.join(n), &to).map_err(|e| format!("{n} を置けません: {e}"))?;
@@ -428,7 +447,7 @@ pub fn place_on_share(opts: &Options, from: &Path) -> Result<String, String> {
 
 /// 起動したランチャー (新旧どちらでも) がロックを取るまで待つ (最大 `secs` 秒)。
 /// 起動を頼んですぐ戻ると、その間に次の操作 (もう一度の入れ替えなど) が始まり、2つのランチャーが同時に動くことがあった
-fn wait_for_launcher(lock: &Path, secs: u64) -> bool {
+pub fn wait_for_launcher(lock: &Path, secs: u64) -> bool {
     let end = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < end {
         if guard::real_launcher_running(&lock.to_path_buf()).is_some() { return true; }
@@ -437,7 +456,7 @@ fn wait_for_launcher(lock: &Path, secs: u64) -> bool {
     false
 }
 
-fn start_vbs(vbs: &Path) {
+pub fn start_vbs(vbs: &Path) {
     let mut cmd = std::process::Command::new("wscript.exe");
     cmd.arg(vbs);
     if let Some(d) = vbs.parent() { cmd.current_dir(d); }
@@ -604,6 +623,7 @@ fn run_inner(p: Placement, opts: Options) -> Result<(), String> {
         let own = s.get_pc_setting(sync::MASTER_KEY).unwrap_or_default();
         if own.trim().is_empty() && !opts.trial { dist.tool_master.clone() } else { own }
     };
+    if opts.offline { let _ = launcher::swaps::reapply(&s); }
     let synced = if opts.offline { SyncResult { state: sync::State::Unreachable, problem: "共有フォルダーにつながらないので、前に読んだ内容で並べています".into(), ..Default::default() } }
                  else { sync::sync(&s, &p.home, &master_text) };
     let mut tools = s.all_tools(false).unwrap_or_default();

@@ -72,4 +72,14 @@ fn main() {
         save(&win, 1340, 650, &out.join(format!("{mode}.png")));
         s.hide().unwrap();
     }
+    // ツールの一覧から選ぶ窓
+    let c = launcher_ui::ChooserWindow::new().unwrap();
+    c.set_heading("ツールを元に戻す".into());
+    c.set_message("前の版に戻すツールを選んでください。\nこの PC だけ戻ります。新しい版で入れたデータは消えません。".into());
+    c.set_rows(slint::ModelRc::new(slint::VecModel::from(sample::TOOLS.iter().take(5).enumerate().map(|(i, t)| launcher_ui::ChoiceRow {
+        name: t.1.into(), detail: format!("いま: 版 1.{i}.0 → 戻す先: 前の版 (入れ替える前のもの)").into() }).collect::<Vec<_>>())));
+    c.set_selected(1);
+    c.show().unwrap();
+    save(&win, 560, 440, &out.join("chooser.png"));
+    c.hide().unwrap();
 }

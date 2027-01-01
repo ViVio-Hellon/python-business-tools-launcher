@@ -15,7 +15,10 @@ use serde_json::Value;
 use crate::fleet::{self, normalize};
 use crate::master::{self, Master, MasterPc, MasterTool};
 use crate::probe;
+use crate::runstate;
 use crate::settings::{Contract, Settings, Tool};
+use crate::swaps::{self, Spread, Swap, Swaps};
+use crate::webview2;
 
 pub const HIDDEN_KEY: &str = "tool_master_hidden";
 pub const MANAGED_KEY: &str = "tool_master_managed";
@@ -219,8 +222,19 @@ fn set_managed(s: &Settings, ids: &[String], path: Option<&Path>) {
     }
 }
 
-/// マスタを読み、この端末の行のとおりにそろえる。`home` は相対の道の起点
+/// マスタを読み、この端末の行のとおりにそろえる。`home` は相対の道の起点。
+/// この PC だけの版 (`swaps`) は、どの結果のときも重ね直す
 pub fn sync(s: &Settings, home: &Path, configured: &str) -> SyncResult {
+    let mut r = sync_master(s, home, configured);
+    match swaps::reapply(s) {
+        Ok(c) => r.changed |= c,
+        Err(e) if r.problem.is_empty() => r.problem = format!("この PC だけの版を重ねられませんでした: {e}"),
+        Err(_) => {}
+    }
+    r
+}
+
+fn sync_master(s: &Settings, home: &Path, configured: &str) -> SyncResult {
     if configured.trim().is_empty() {
         let mut changed = false;
         for id in json_list(s, HIDDEN_KEY) {
@@ -247,14 +261,48 @@ pub fn sync(s: &Settings, home: &Path, configured: &str) -> SyncResult {
     };
     let (login, pc) = fleet::this_pc();
     let row = m.row_for(&login, &pc).cloned();
-    let mut r = apply(s, &m, row.as_ref());
+    let mut r = apply(s, &m, row.as_ref(), home);
     r.path = Some(path);
     r
 }
 
-pub fn apply(s: &Settings, m: &Master, row: Option<&MasterPc>) -> SyncResult {
+/// いま動いているツールか (記録と、プロセスの起動時刻で確かめる)。動いている間は版を替えない (次の起動で替える)
+fn running(s: &Settings, app_id: &str) -> bool {
+    let Some(local) = s.path().parent().and_then(Path::parent) else { return false };
+    runstate::read_all(&local.join("runtime").join("running.json")).get(app_id).map(|r| {
+        crate::process::Identity::of(r.pid).map(|i| r.pid_started == 0 || i.started == r.pid_started).unwrap_or(false)
+    }).unwrap_or(false)
+}
+
+/// 元の行 (マスタにそろえた行) に、この PC だけの版・全部の PC に広げた版を重ねる
+fn with_versions(s: &Settings, sw: &mut Swaps, base: Tool, mt: &MasterTool, home: &Path) -> Tool {
+    let spread = Spread::parse(&mt.v1).filter(|x| x.exe_path(home).is_file());
+    if spread.is_none() && !sw.0.contains_key(&base.app_id) {
+        return base;
+    }
+    let id = base.app_id.clone();
+    let w = sw.0.entry(id.clone()).or_insert_with(|| Swap::new(base.clone()));
+    w.base = base;
+    let mut next = w.clone();
+    let wire = spread.as_ref().map(|x| if x.wire_id.is_empty() { id.clone() } else { x.wire_id.clone() }).unwrap_or(id.clone());
+    next.settle(spread.as_ref(), home, swaps::mode_for(&wire, &w.base, webview2::installed()));
+    // 広げた版の EXE が見えないだけ (共有の一時の不調など) のときは、積んである版を外さない
+    if spread.is_none() && Spread::parse(&mt.v1).is_some() {
+        next = w.clone();
+    }
+    let same = next.top().map(|p| &p.exe) == w.top().map(|p| &p.exe);
+    if same || !running(s, &id) {
+        *w = next;
+    }
+    w.effective()
+}
+
+pub fn apply(s: &Settings, m: &Master, row: Option<&MasterPc>, home: &Path) -> SyncResult {
     let mut res = SyncResult { state: if row.is_some() { State::Applied } else { State::NoRow }, pc: row.cloned(), ..Default::default() };
-    let before: BTreeMap<String, Tool> = s.all_tools(true).unwrap_or_default().into_iter().map(|t| (t.app_id.clone(), t)).collect();
+    let mut sw = Swaps::load(s);
+    // raw = 設定DB の行 (この PC だけの版を重ねたもの)、before = 重ねる前の行。マスタとの照らし合わせは before で行う
+    let raw: BTreeMap<String, Tool> = s.all_tools(true).unwrap_or_default().into_iter().map(|t| (t.app_id.clone(), t)).collect();
+    let before: BTreeMap<String, Tool> = raw.iter().map(|(a, t)| (a.clone(), sw.without_pins(t))).collect();
     let wanted: Vec<&MasterTool> = match row { Some(r) => m.tools_of(r), None => m.tools.iter().collect() };
     let mut shown: Vec<String> = Vec::new();
     let mut after: BTreeMap<String, Tool> = BTreeMap::new();
@@ -263,8 +311,13 @@ pub fn apply(s: &Settings, m: &Master, row: Option<&MasterPc>) -> SyncResult {
         let start = match resolve_start(mt) {
             Ok(st) => st,
             Err(_) => {
+                // 前の版のファイルが無くても、新しい版 (この PC だけ・広げた版) があれば出す
+                let pinned = local_match(mt, before.values()).map(|t| sw.0.get(&t.app_id).map(|w| !w.pins.is_empty()).unwrap_or(false)).unwrap_or(false);
+                let has_new = pinned || (!mt.app_id.trim().is_empty() && Spread::parse(&mt.v1).map(|x| x.exe_path(home).is_file()).unwrap_or(false));
                 let kept = if unreachable(mt) { local_match(mt, before.values()).cloned() } else { None };
                 match kept.filter(|k| !k.start_command.is_empty()) {
+                    None if has_new => local_match(mt, before.values()).map(|t| t.start_command.clone()).filter(|t| !t.is_empty())
+                        .or_else(|| mt.candidates().first().cloned()).unwrap_or_default(),
                     None => { res.skipped.push(label(mt)); continue; }
                     Some(k) => { res.unreachable.push(label(mt)); k.start_command }
                 }
@@ -278,6 +331,7 @@ pub fn apply(s: &Settings, m: &Master, row: Option<&MasterPc>) -> SyncResult {
         t.enabled = true;
         t.order_no = order;
         order += 10;
+        let t = with_versions(s, &mut sw, t, mt, home);
         shown.push(t.app_id.clone());
         res.shown.push(t.display_name.clone());
         after.insert(t.app_id.clone(), t);
@@ -295,7 +349,7 @@ pub fn apply(s: &Settings, m: &Master, row: Option<&MasterPc>) -> SyncResult {
     let mut hidden: BTreeSet<String> = json_list(s, HIDDEN_KEY).into_iter()
         .filter(|a| before.contains_key(a) && !shown.contains(a) && !removed.contains(a)).collect();
     if row.is_some() {
-        for (a, t) in &before {
+        for (a, t) in &raw {
             if after.contains_key(a) || removed.contains(a) {
                 continue;
             }
@@ -308,8 +362,8 @@ pub fn apply(s: &Settings, m: &Master, row: Option<&MasterPc>) -> SyncResult {
         }
     } else {
         for a in &hidden {
-            if !before[a].enabled {
-                let mut h = before[a].clone();
+            if !raw[a].enabled {
+                let mut h = raw[a].clone();
                 h.enabled = true;
                 after.insert(a.clone(), h);
             }
@@ -317,11 +371,12 @@ pub fn apply(s: &Settings, m: &Master, row: Option<&MasterPc>) -> SyncResult {
         hidden.clear();
     }
     for (a, t) in &after {
-        if before.get(a).map(|o| differs(o, t)).unwrap_or(true) {
+        if raw.get(a).map(|o| differs(o, t)).unwrap_or(true) {
             let _ = s.save(t);
             res.changed = true;
         }
     }
+    if let Err(e) = sw.save(s) { res.problem = e.to_string(); }
     let hidden_v: Vec<String> = hidden.iter().cloned().collect();
     set_json_list(s, HIDDEN_KEY, &hidden_v);
     res.hidden = hidden_v.iter().filter_map(|a| before.get(a).map(|t| t.display_name.clone())).collect();

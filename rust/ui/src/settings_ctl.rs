@@ -12,7 +12,7 @@ use launcher::distribution::{self, PasswordState};
 use launcher::master::{self, MasterPc, MasterTool};
 use launcher::settings::{Contract, Tool};
 use launcher::trace::{self, Event};
-use launcher::{fleet, master_write, probe, sync};
+use launcher::{fleet, master_write, probe, swaps, sync, toolswap};
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::app::{self, message, Shared, NAME};
@@ -43,6 +43,8 @@ pub struct Ctl {
     pub known_tools: Vec<i64>,
     pub master_before: String,
     pub master: Option<master::Master>,
+    /// この PC だけの版・広げた版を使っているツール (app_id → 版)
+    pub versions: std::collections::BTreeMap<String, String>,
 }
 
 thread_local! {
@@ -76,7 +78,7 @@ fn present(e: &Entry) -> bool {
 
 pub fn open(app: &Shared) {
     let Ok(w) = SettingsWindow::new() else { return };
-    let ctl = Rc::new(RefCell::new(Ctl { app: app.clone(), w: w.clone_strong(), entries: vec![], selected: 0, pcs: vec![], known_tools: vec![], master_before: String::new(), master: None }));
+    let ctl = Rc::new(RefCell::new(Ctl { app: app.clone(), w: w.clone_strong(), entries: vec![], selected: 0, pcs: vec![], known_tools: vec![], master_before: String::new(), master: None, versions: Default::default() }));
     load(&ctl);
     wire(&ctl);
     CURRENT.with(|c| *c.borrow_mut() = Some(ctl.clone()));
@@ -106,10 +108,13 @@ fn load(ctl: &Rc<RefCell<Ctl>>) {
     let trial = a.trial;
     let p = a.p.clone();
     let pc_setting = |k: &str| s.as_ref().and_then(|s| s.get_pc_setting(k).ok()).unwrap_or_default();
-    let local: Vec<Tool> = s.as_ref().and_then(|s| s.all_tools(true).ok()).unwrap_or_default();
+    // この PC だけの版を重ねる前の行 (マスタや配布先に、この PC だけの版を書き込まないため)
+    let local: Vec<Tool> = s.as_ref().and_then(|s| swaps::base_tools(s).ok()).unwrap_or_default();
     let last_sync = a.last_sync.describe();
+    let versions = s.as_ref().map(toolswap::summary).unwrap_or_default();
     drop(a);
     c.master_before = master_text.clone();
+    c.versions = versions;
     c.master = master_path.as_ref().filter(|m| m.is_file()).and_then(|m| master::read(m).ok());
     // ツールの一覧: マスタを使うならマスタの並び、使わないならこの端末の並び
     let mut entries = Vec::new();
@@ -206,6 +211,10 @@ fn render(ctl: &Rc<RefCell<Ctl>>) {
                 hints.push(format!("ヒント: ツールの設定のポートは {declared} です"));
             }
             (String::new(), hints.join("\n"))
+        };
+        let hint = match c.versions.get(&t.app_id) {
+            Some(v) => format!("この PC では、新しい版 {v} を使っています (「ツールを元に戻す.bat」で戻せます)。ここの設定は、戻したときに使う前の版のものです{}{hint}", if hint.is_empty() { "" } else { "\n" }),
+            None => hint,
         };
         w.set_detail(ToolDetail {
             name: t.display_name.clone().into(), app_id: t.app_id.clone().into(), enabled: t.enabled, delete: e.delete,
@@ -450,6 +459,7 @@ fn save(ctl: &Rc<RefCell<Ctl>>) {
                 port: if e.tool.contract == Contract::V1 { None } else { Some(e.tool.port) },
                 stop_method: e.tool.stop_method.clone(), ui_mode: Some(e.tool.ui_mode.clone()),
                 contract: e.tool.contract.as_str().to_string(), launch_mode: e.tool.launch_mode.clone(),
+                v1: base.v1, // 広げた版の列は、ここでは書かない (write_catalog は触らない)
             }
         }).collect();
         let deleted_tools: Vec<i64> = c.entries.iter().filter(|e| e.delete && e.tool_no != 0).map(|e| e.tool_no).collect();
@@ -522,7 +532,7 @@ fn make_dist(ctl: &Rc<RefCell<Ctl>>) {
         let app = ctl2.borrow().app.clone();
         let a = app.borrow();
         let s = a.settings();
-        let tools = s.as_ref().and_then(|s| s.all_tools(true).ok()).unwrap_or_default();
+        let tools = s.as_ref().and_then(|s| swaps::base_tools(s).ok()).unwrap_or_default();
         let w = ctl2.borrow().w.clone_strong();
         let r = distribution::export_tools(&target, &tools, &a.p.home, app::VERSION,
             POSITION_KEYS[(w.get_idle_position().max(0) as usize).min(6)], POSITION_KEYS[(w.get_active_position().max(0) as usize).min(6)],
@@ -546,7 +556,9 @@ fn replace_from_dist(ctl: &Rc<RefCell<Ctl>>) {
         let (s, p) = { let a = app.borrow(); (a.settings(), a.p.clone()) };
         let Some(s) = s else { return };
         let _ = s.backup(&p);
+        let _ = swaps::restore_bases(&s);
         let done = s.reload_from_distribution(&dist.tools, &p.home).unwrap_or_default();
+        let _ = swaps::reapply(&s);
         app.borrow().trace.event(&Event { kind: "配布先フォルダで置き換え".into(), result: trace::OK.into(), detail: done.join("、"), ..Default::default() });
         close(&ctl2);
         app::reload_tools(&app);

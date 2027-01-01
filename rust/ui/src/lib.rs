@@ -6,3 +6,4 @@ pub mod screen;
 pub mod native;
 pub mod app;
 pub mod settings_ctl;
+pub mod swap_ui;

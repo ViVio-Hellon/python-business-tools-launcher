@@ -23,9 +23,12 @@ pub mod probe;
 pub mod process;
 pub mod runstate;
 pub mod settings;
+pub mod swaps;
 pub mod sync;
 pub mod tools;
+pub mod toolswap;
 pub mod trace;
+pub mod webview2;
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf};

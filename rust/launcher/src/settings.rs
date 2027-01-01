@@ -57,11 +57,13 @@ CREATE TABLE IF NOT EXISTS seeded_tools (
 pub const PYTHON_SCHEMA_VERSION: &str = "2";
 
 /// Rust 版が足す列 (旧版から見ると知らない列。読み飛ばされる)
-pub const RUST_COLUMNS: [(&str, &str); 4] = [
+pub const RUST_COLUMNS: [(&str, &str); 5] = [
     ("contract", "TEXT NOT NULL DEFAULT 'legacy'"),
     ("launch_mode", "TEXT NOT NULL DEFAULT ''"),
     ("desktop_path", "TEXT NOT NULL DEFAULT ''"),
     ("browser_path", "TEXT NOT NULL DEFAULT ''"),
+    // 2.0.0-alpha.2 で足した列
+    ("contract_app_id", "TEXT NOT NULL DEFAULT ''"),
 ];
 
 pub const KEEP_BACKUPS: usize = 10;
@@ -111,6 +113,8 @@ pub struct Tool {
     pub launch_mode: String,
     pub desktop_path: String,
     pub browser_path: String,
+    /// 契約 v1 でやりとりする app_id が登録の app_id と違うときだけ入れる (旧版がフォルダー名から作った app_id のツール)
+    pub contract_app_id: String,
 }
 
 impl Tool {
@@ -135,6 +139,7 @@ impl Tool {
             launch_mode: String::new(),
             desktop_path: String::new(),
             browser_path: String::new(),
+            contract_app_id: String::new(),
         }
     }
 
@@ -163,6 +168,7 @@ impl Tool {
             tool.launch_mode = text("launch_mode")?;
             tool.desktop_path = text("desktop_path")?;
             tool.browser_path = text("browser_path")?;
+            tool.contract_app_id = text("contract_app_id").unwrap_or_default();
         }
         Ok(tool)
     }
@@ -224,7 +230,7 @@ impl Settings {
     pub fn open_read_only(path: &Path) -> Result<Self> {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let have = columns_of(&conn, "tools")?;
-        let have_rust_columns = RUST_COLUMNS.iter().all(|(name, _)| have.contains(*name));
+        let have_rust_columns = RUST_COLUMNS[..4].iter().all(|(name, _)| have.contains(*name));
         Ok(Self { path: path.to_path_buf(), conn, have_rust_columns })
     }
 
@@ -259,9 +265,9 @@ impl Settings {
                (app_id, display_name, order_no, repository, start_command, start_args,
                 stop_command, work_dir, port, health_path, health_url_override,
                 stop_method, enabled, updated_at, ui_mode,
-                contract, launch_mode, desktop_path, browser_path)
+                contract, launch_mode, desktop_path, browser_path, contract_app_id)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                     ?16, ?17, ?18, ?19)
+                     ?16, ?17, ?18, ?19, ?20)
              ON CONFLICT(app_id) DO UPDATE SET
                display_name = excluded.display_name, order_no = excluded.order_no,
                repository = excluded.repository, start_command = excluded.start_command,
@@ -272,13 +278,14 @@ impl Settings {
                stop_method = excluded.stop_method, enabled = excluded.enabled,
                updated_at = excluded.updated_at, ui_mode = excluded.ui_mode,
                contract = excluded.contract, launch_mode = excluded.launch_mode,
-               desktop_path = excluded.desktop_path, browser_path = excluded.browser_path",
+               desktop_path = excluded.desktop_path, browser_path = excluded.browser_path,
+               contract_app_id = excluded.contract_app_id",
             params![
                 tool.app_id.trim(), tool.display_name, tool.order_no, tool.repository,
                 tool.start_command, tool.start_args, tool.stop_command, tool.work_dir,
                 tool.port, tool.health_path, tool.health_url_override, tool.stop_method,
                 tool.enabled as i64, now_text(), tool.ui_mode,
-                tool.contract.as_str(), tool.launch_mode, tool.desktop_path, tool.browser_path,
+                tool.contract.as_str(), tool.launch_mode, tool.desktop_path, tool.browser_path, tool.contract_app_id,
             ],
         )?;
         Ok(())

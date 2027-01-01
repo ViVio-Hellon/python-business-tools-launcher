@@ -1,26 +1,26 @@
 name: stageD
 
-# Stage D kit: one zip with everything to place on the share and to switch one PC (made and checked here),
-# then extract it and run the real bat files: place -> switch -> back, on a folder name with Japanese and spaces
-# and on a \\localhost\ UNC share, including the failure cases. Test folders only.
+# Stage D kit: one zip with everything to place on the share, to switch one PC, and to switch one tool (made and checked here),
+# then extract it and run the real bat files on test folders only:
+#   bats  place -> switch the launcher -> back, with failure cases; a folder with Japanese and spaces, and \\localhost\ UNC
+#   swap  switch a tool from its zip -> start -> stop -> back, with failure cases, wrong zips, other PCs unchanged
+# The kit is published only when all of them pass.
 on:
   push:
     branches: [claude/web-app-foundation-spec-mtk7zk]
     paths:
       - "rust/**"
+      - "contract/fakes/**"
       - "docs/段階D_手順.md"
       - ".github/workflows/stageD.yml"
   workflow_dispatch:
 
 jobs:
-  kit:
+  build:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - name: Rust toolchain
         run: rustup show
       - uses: actions/cache@v4
@@ -34,30 +34,85 @@ jobs:
         run: |
           cargo build --release -p launcher-ui --bin launcher
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
-          cargo build --release -p launcher --bin launcher-waiter --bin launcher-cli
+          cargo build --release -p launcher --bin launcher-waiter --bin launcher-cli --example fake_tool_exe
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
       - name: Make the kit (fails if any file is missing)
         shell: pwsh
+        run: ./rust/compat/make_kit.ps1 -Out kit
+      - name: Keep the built files for the test jobs
+        shell: pwsh
         run: |
-          $kit = "kit"
-          New-Item -ItemType Directory -Force $kit | Out-Null
-          Copy-Item rust/target/release/launcher.exe, rust/target/release/launcher-waiter.exe, rust/target/release/launcher-cli.exe $kit
-          Copy-Item rust/deploy/Start.vbs $kit
-          Copy-Item rust/deploy/stageD/*.bat $kit
-          Copy-Item "docs/段階D_手順.md" "$kit/手順.md"
-          $need = @("共有に置く.bat", "launcher.exe", "launcher-waiter.exe", "launcher-cli.exe", "Start.vbs", "この PC を新しいランチャーにする.bat", "この PC を元のランチャーに戻す.bat", "手順.md")
-          $missing = @($need | Where-Object { -not (Test-Path (Join-Path $kit $_)) })
-          if ($missing.Count -gt 0) { throw ("missing in kit: " + ($missing -join ", ")) }
-          Get-ChildItem $kit | ForEach-Object { Write-Output ("{0}  {1}" -f $_.Name, $_.Length) }
-          Compress-Archive -Path "$kit/*" -DestinationPath "$env:RUNNER_TEMP/stageD_kit.zip" -Force
+          New-Item -ItemType Directory -Force built | Out-Null
+          Compress-Archive -Path "kit/*" -DestinationPath built/stageD_kit.zip -Force
+          Copy-Item rust/target/release/launcher-cli.exe, rust/target/release/examples/fake_tool_exe.exe built
+      - uses: actions/upload-artifact@v4
+        with:
+          name: for-tests
+          path: built/
+          retention-days: 2
+          if-no-files-found: error
+
+  bats:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: for-tests
+          path: built
       - name: Extract the zip and run the bat files (place, switch, back, failures; local and UNC)
-        timeout-minutes: 25
+        timeout-minutes: 30
         shell: powershell
         env:
           PYTHONIOENCODING: utf-8
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File rust\compat\stageD_e2e.ps1 -Repo (Get-Location).Path -Zip "$env:RUNNER_TEMP\stageD_kit.zip" -Work "$env:RUNNER_TEMP\stageD" -Out "$env:RUNNER_TEMP\stageD.json"
+          powershell -NoProfile -ExecutionPolicy Bypass -File rust\compat\stageD_e2e.ps1 -Repo (Get-Location).Path -Zip "$env:GITHUB_WORKSPACE\built\stageD_kit.zip" -Work "$env:RUNNER_TEMP\stageD" -Out "$env:RUNNER_TEMP\stageD.json"
           if ($LASTEXITCODE -ne 0) { throw "stage D e2e failed" }
+
+  swap:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [local, unc]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: for-tests
+          path: built
+      - name: Switch a tool from its zip with the real bat files (${{ matrix.variant }})
+        timeout-minutes: 50
+        shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: "1"
+        run: |
+          Expand-Archive built/stageD_kit.zip "$env:RUNNER_TEMP/kit" -Force
+          python rust/compat/swap_e2e.py "$env:RUNNER_TEMP/kit" built/launcher-cli.exe built/fake_tool_exe.exe "$env:RUNNER_TEMP/swap" "$env:RUNNER_TEMP/swap.json" ${{ matrix.variant }}
+          if ($LASTEXITCODE -ne 0) { throw "swap e2e failed" }
+
+  publish:
+    needs: [build, bats, swap]
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: for-tests
+          path: built
+      - shell: pwsh
+        run: Expand-Archive built/stageD_kit.zip kit -Force
       - uses: actions/upload-artifact@v4
         with:
           name: stageD-kit

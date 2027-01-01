@@ -29,6 +29,13 @@ use crate::process::{self, Identity};
 pub const PROTOCOL: i64 = 1;
 pub const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 pub const STOP_TIMEOUT: Duration = Duration::from_secs(60);
+/// 窓だけのツール (連携契約 v1 §1 の「使うモード」)
+pub const DESKTOP_ONLY: [&str; 2] = ["photo-cleaner", "nlm.ainput-collect"];
+
+pub fn desktop_only(app_id: &str) -> bool {
+    DESKTOP_ONLY.contains(&app_id)
+}
+
 /// 窓を探す間隔 (ready を待つ合間に見る)
 pub const WINDOW_POLL: Duration = Duration::from_millis(500);
 
@@ -86,7 +93,8 @@ impl Spec {
             Mode::Browser if !tool.browser_path.trim().is_empty() => tool.browser_path.trim(),
             _ => tool.start_command.trim(),
         };
-        Self { app_id: tool.app_id.clone(), program: PathBuf::from(path.trim_matches('"')), prefix: vec![], mode, envs: vec![],
+        let app_id = if tool.contract_app_id.trim().is_empty() { &tool.app_id } else { &tool.contract_app_id };
+        Self { app_id: app_id.trim().to_string(), program: PathBuf::from(path.trim_matches('"')), prefix: vec![], mode, envs: vec![],
                window_probe: real_window_probe() }
     }
 
@@ -398,6 +406,7 @@ pub fn stop_launched(l: &Launched) {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Status {
+    pub app_id: String,
     pub code: Option<i32>,
     pub state: String,
     pub mode: String,
@@ -415,11 +424,15 @@ impl Status {
 
 /// `--status` (§5)
 pub fn status(spec: &Spec) -> Status {
-    let (code, out) = run_once(spec, &["--status"], STATUS_TIMEOUT);
+    status_within(spec, STATUS_TIMEOUT)
+}
+
+pub fn status_within(spec: &Spec, timeout: Duration) -> Status {
+    let (code, out) = run_once(spec, &["--status"], timeout);
     let line = out.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
     let v: Value = serde_json::from_str(line).unwrap_or(Value::Null);
     let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    Status { code, state: s("state"), mode: s("mode"), pid: v.get("pid").and_then(Value::as_u64).unwrap_or(0) as u32, url: s("url"), message: s("message") }
+    Status { app_id: s("app_id"), code, state: s("state"), mode: s("mode"), pid: v.get("pid").and_then(Value::as_u64).unwrap_or(0) as u32, url: s("url"), message: s("message") }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

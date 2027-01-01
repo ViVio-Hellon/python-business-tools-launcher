@@ -155,7 +155,7 @@ class _Health(http.server.BaseHTTPRequestHandler):
 def run(args) -> int:
     app_id, mode = args.app_id, ("browser" if args.browser else "desktop")
     managed = args.launcher_protocol == "1"
-    base = {"protocol": PROTOCOL, "app_id": app_id, "mode": mode, "version": VERSION}
+    base = {"protocol": PROTOCOL, "app_id": app_id, "mode": mode, "version": args.fake_version}
 
     if args.desktop_only and mode == "browser":
         emit(dict(base, event="error", pid=os.getpid(), code="config_error",
@@ -187,7 +187,7 @@ def run(args) -> int:
     if mode == "browser":
         # ポート0で bind し、そのリスナーをそのまま使う (契約 §4)
         _Health.info = {"status": "ok", "app_id": app_id, "pid": os.getpid(),
-                        "ready": True, "version": VERSION}
+                        "ready": True, "version": args.fake_version}
         server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _Health)
         server.daemon_threads = True
         url = f"http://127.0.0.1:{server.server_address[1]}/"
@@ -296,6 +296,7 @@ def main(argv=None) -> int:
     parser.add_argument("--app-id", default="fake.contract-tool")
     parser.add_argument("--browser", action="store_true")
     parser.add_argument("--desktop-only", action="store_true")
+    parser.add_argument("--fake-version", default=VERSION)
     parser.add_argument("--launcher-protocol", default="")
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--text", action="store_true")
