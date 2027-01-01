@@ -27,7 +27,15 @@ class Session:
                 return m.get("result", {})
 
     def js(self, text: str):
-        r = self.call("Runtime.evaluate", expression=text, awaitPromise=True, returnByValue=True)
+        for left in (2, 1, 0):
+            try:
+                r = self.call("Runtime.evaluate", expression=text, awaitPromise=True, returnByValue=True)
+                break
+            except RuntimeError as e:
+                # ちょうど画面が切り替わった (待ちの画面 → ツールの画面)。切り替わり続けるなら失敗にする
+                if left == 0 or "context" not in str(e).lower():
+                    raise
+                time.sleep(3)
         if "exceptionDetails" in r:
             raise RuntimeError(str(r["exceptionDetails"])[:300])
         return r.get("result", {}).get("value")
