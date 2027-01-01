@@ -156,6 +156,14 @@ impl Swap {
         } else if self.top().map(|p| !newer(p, &s.version)).unwrap_or(true) {
             self.pins.push(pin);
         }
+        self.join_shared();
+    }
+    /// いまの版が「全部の PC の版」なら、下に積んである、先に試した版も同じ扱いにする。
+    /// 広げたのを取り消したとき、試した PC だけが、先に試した版に残らないように (全部の PC が入れ替える前に戻る)
+    pub fn join_shared(&mut self) {
+        if self.top().is_some_and(|p| p.shared) {
+            self.pins.iter_mut().for_each(|p| p.shared = true);
+        }
     }
 }
 
@@ -267,8 +275,11 @@ pub fn pop_pin(s: &Settings, app_id: &str, spread: Option<&Spread>) -> Result<(P
     while sw.top().map(|p| !Path::new(&p.exe).is_file()).unwrap_or(false) {
         sw.pins.pop();
     }
-    if spread.map(|x| x.version == gone.version).unwrap_or(false) || gone.shared {
-        sw.hold = gone.version.clone();
+    // 広げた版を、この PC では使わないと覚える (続けてもう1つ前に戻しても、忘れない)
+    match spread {
+        Some(x) if gone.version == x.version => sw.hold = x.version.clone(),
+        None if gone.shared && sw.hold.is_empty() => sw.hold = gone.version.clone(),
+        _ => {}
     }
     let t = sw.effective();
     s.save(&t)?;
@@ -351,6 +362,12 @@ mod tests {
         // 試した版が広がったら、共有の版になる。取り消せば元に戻る
         w.settle(Some(&spread("3.0.0")), home, desk);
         assert!(w.top().unwrap().shared);
+        w.settle(None, home, desk);
+        assert!(w.pins.is_empty());
+        // この PC で2回試してから広げた: 取り消せば、1回目に試した版ではなく、入れ替える前に戻る
+        w.pins = vec![pin("3.0.0"), pin("3.0.1")];
+        w.settle(Some(&spread("3.0.1")), home, desk);
+        assert_eq!(w.pins.len(), 2);
         w.settle(None, home, desk);
         assert!(w.pins.is_empty());
         // この PC では使わない

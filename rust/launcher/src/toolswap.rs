@@ -677,8 +677,9 @@ pub fn spread(p: &Placement, s: &Settings, master_path: &Path, app_id: &str) -> 
     // この PC の版も「全部の PC の版」に改める (起動し直す前に取り消しても、この PC だけ残らないように)。
     // 書けなくても、次の起動でマスタに合わせて改まる
     let mut w2 = swaps::Swaps::load(s);
-    if let Some(top) = w2.0.get_mut(app_id).and_then(|sw| sw.pins.last_mut()).filter(|t| t.version == x.version) {
-        top.shared = true;
+    if let Some(sw) = w2.0.get_mut(app_id).filter(|sw| sw.top().is_some_and(|t| t.version == x.version)) {
+        sw.pins.last_mut().unwrap().shared = true;
+        sw.join_shared();
         let _ = w2.save(s);
     }
     Ok(format!("「{}」の {} を、全部の PC に広げました。\n新しいランチャーの PC は、次にランチャーを起動したときから、この版になります。\n(いまのランチャーの PC は、変わりません){}\nマスタの写し: {}",

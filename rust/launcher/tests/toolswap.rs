@@ -223,5 +223,26 @@ fn この_pc_だけ_広げる_取り消す() {
     toolswap::unspread(&e.p, &path, "nlm.db-viewer").unwrap();
     sync::sync(&s1, &e.p.home, &text);
     assert_eq!((start(&s1).contract, start(&s1).start_command), (Contract::Legacy, old.start_command.clone()));
+    // この PC で2つの版を続けて試し、広げ、取り消す: この PC も、入れ替える前の版に戻る
+    let next = { let zip = make_zip(&e.d.path().join("z2.zip"), &[("X.exe", &fake("nlm.db-viewer", "")), ("config/app.json", br#"{"version":"3.0.1"}"#)], false);
+                 toolswap::place(&e.p, &toolswap::inspect(&e.p, &zip).unwrap()).unwrap() };
+    let twice = |s: &Settings| for x in [&placed, &next] {
+        let base = swaps::base_tools(s).unwrap().into_iter().find(|t| t.app_id == "nlm.db-viewer").unwrap();
+        swaps::add_pin(s, "nlm.db-viewer", toolswap::pin_for(&base, "nlm.db-viewer", x, Mode::Desktop)).unwrap();
+    };
+    twice(&s1);
+    toolswap::spread(&e.p, &s1, &path, "nlm.db-viewer").unwrap();
+    toolswap::unspread(&e.p, &path, "nlm.db-viewer").unwrap();
+    sync::sync(&s1, &e.p.home, &text);
+    assert_eq!((start(&s1).contract, start(&s1).start_command), (Contract::Legacy, old.start_command.clone()));
+    // 広げたまま、この PC だけ2回戻す: 入れ替える前の版のまま (次の起動で、広げた版に戻らない)
+    twice(&s1);
+    toolswap::spread(&e.p, &s1, &path, "nlm.db-viewer").unwrap();
+    let x = swaps::Spread::parse(&master::read(&path).unwrap().tools[0].v1).unwrap();
+    for want in [Contract::V1, Contract::Legacy] {
+        swaps::pop_pin(&s1, "nlm.db-viewer", Some(&x)).unwrap();
+        sync::sync(&s1, &e.p.home, &text);
+        assert_eq!(start(&s1).contract, want);
+    }
     let _ = fleet::this_pc();
 }

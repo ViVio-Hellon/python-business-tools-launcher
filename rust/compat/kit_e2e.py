@@ -27,6 +27,14 @@ def start_stop(p: PC, tool: str) -> tuple[dict, dict, float]:
         return st, {}, 0
     wait = p.idle(tool)
     st2 = p.call("stop", tool)
+    if st2.get("refused") and st.get("contract") == "legacy":
+        # 前の版には「止めてよいか」を聞く口が無い。起動直後の処理中で断られたら、終わるのを待ってもう一度 (利用者と同じ)
+        print("   処理中で断られた:", st2.get("message", "")[:200], flush=True)
+        t0 = time.monotonic()
+        while st2.get("refused") and time.monotonic() - t0 < 90:
+            time.sleep(5)
+            st2 = p.call("stop", tool)
+        wait += time.monotonic() - t0
     if not st2.get("stopped"):
         print("   片付け:", p.call("stop", tool, "--force"), flush=True)
     return st, st2, wait
