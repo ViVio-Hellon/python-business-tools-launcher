@@ -58,6 +58,12 @@ def ci(name: str, refs: str) -> dict[str, str]:
         now = {w["path"] for w in api(f"/contents/.github/workflows?ref={branch}")}
         bad = [f"{r['name']} {r['conclusion'] or r['status']} ({r['head_sha'][:7]})" for r in last.values() if r["path"] in now and r["conclusion"] not in ("success", "skipped")]
         out[branch] = ", ".join(bad) if last else "結果が無い"
+        # 不合格なら、どのジョブのどの手順かまで出す (報告に使う)
+        for r in last.values():
+            if r["path"] in now and r["conclusion"] == "failure":
+                for j in api(f"/actions/runs/{r['id']}/jobs?per_page=100")["jobs"]:
+                    if j["conclusion"] == "failure":
+                        print(f"   {name} {branch} {r['html_url']}: {j['name']} / " + ", ".join(x["name"] for x in j["steps"] if x["conclusion"] == "failure"), file=sys.stderr)
     return out
 
 
