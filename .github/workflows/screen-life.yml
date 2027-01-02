@@ -19,6 +19,8 @@ on:
     paths:
       - "rust/compat/screen_life.py"
       - "rust/compat/cdp.py"
+      - "rust/compat/screen_lib.py"
+      - "rust/compat/screen_view.py"
       - "rust/compat/tool_list.json"
       - ".github/workflows/screen-life.yml"
 
@@ -74,7 +76,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
       - name: Put the exe into the tool folder
         run: |
-          python -m pip install -q websocket-client
+          python -m pip install -q websocket-client pillow
           if (Test-Path tool/requirements.txt) { python -m pip install -q -r tool/requirements.txt }
           Copy-Item tool/${{ matrix.tool.exe }} tool/
       - name: Background, minimize, close

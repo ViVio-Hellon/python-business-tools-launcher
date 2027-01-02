@@ -186,13 +186,13 @@
   "python": false,
   "files": [
    "Start.vbs",
-   "*.bat",
-   "config/settings.json"
+   "*.bat"
   ],
   "old_id": "app.photo-cleaner"
  },
  {
   "name": "Distortion-Analysis",
+  "min_version": "1.5.8",
   "label": "AIM検査データ",
   "app_id": "nlm.aim-inspection",
   "dir": "src-tauri",

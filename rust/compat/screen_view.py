@@ -1,0 +1,199 @@
+"""配る zip の中身を起動し、窓の版とブラウザ版の**画面の中身**を確かめる (Windows の Actions の tools-e2e)。
+
+    python screen_view.py <名前> <配る zip> <画像を置く所> <結果の JSON>
+
+起動・停止だけでは、窓に「Forbidden」と出ているだけのツールを見落とす。次を全部見る:
+  * そのツールの決まった見出し・ボタン (tool_list.json の view.has) が出ている
+  * 「Forbidden」「Not Found」や、真っ白な画面でない
+  * 画面のボタンを1つ (view.press) 本当に押すと、決まった変化 (view.then) がある
+画像は、共有のサーバー名を伏せてから撮る (このリポジトリは公開)。
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import sys
+import time
+import zipfile
+from pathlib import Path
+
+from cdp import Browser
+from contract_exe import is_contract_exe
+from screen_lib import WORK, Edge, Tool, end, user32, wait_window, windows
+from swap_lib import Result
+
+ERRORS = r"(?im)^\W*((\d{3}\s*)?(forbidden|not found|unauthorized|bad request|internal server error|bad gateway|service unavailable)\b|.{0,40}(アクセスできません|接続できませんでした|ページが見つかりません)|ERR_[A-Z_]+|.{0,30}(can.t be reached|refused to connect))"
+
+# 画面に見えている文 (窓の中の小さな画面も)。ボタンは、文・名前・場所
+SEE = """(() => {
+  const shown = e => { const r = e.getBoundingClientRect(), c = e.ownerDocument.defaultView.getComputedStyle(e); return r.width > 1 && r.height > 1 && c.visibility !== 'hidden' && c.display !== 'none' && +c.opacity > 0; };
+  const out = {text: '', url: '', buttons: [], heads: [], marks: ''};
+  const walk = (d, x, y) => {
+    out.text += '\\n' + (d.body ? d.body.innerText : ''); out.url += ' ' + d.location.href;
+    for (const e of d.querySelectorAll('h1,h2,h3,legend,th,label')) if (shown(e)) out.heads.push(e.innerText.trim().slice(0, 40));
+    for (const e of d.querySelectorAll('button,a,summary,[role=button],[role=tab],input[type=button],input[type=submit]')) {
+      if (!shown(e) || e.disabled) continue;
+      const r = e.getBoundingClientRect();
+      out.buttons.push({name: (e.innerText || e.value || e.title || e.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ').slice(0, 60), id: e.id, x: x + r.left + r.width / 2, y: y + r.top + r.height / 2});
+      out.marks += e.className + (e.getAttribute('aria-selected') || '') + (e.getAttribute('aria-expanded') || '') + '|';
+    }
+    for (const f of d.querySelectorAll('iframe')) { try { const r = f.getBoundingClientRect(); if (shown(f) && f.contentDocument) walk(f.contentDocument, x + r.left, y + r.top); } catch (e) {} }
+  };
+  walk(document, 0, 0); return out;
+})()"""
+# 共有のサーバー名・利用者のフォルダー名を伏せる
+MASK = """(() => {
+  const hide = s => s.replace(/\\\\\\\\[^\\\\\\s]+/g, '\\\\\\\\■■■').replace(/(^|[\\s"'「(])\\/\\/[^\\/\\s]+/g, '$1//■■■').replace(/([A-Za-z]:\\\\Users\\\\)[^\\\\\\s]+/g, '$1■■■');
+  const walk = d => {
+    const w = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT); let n;
+    while ((n = w.nextNode())) { const s = hide(n.data); if (s !== n.data) n.data = s; }
+    for (const e of d.querySelectorAll('input,textarea')) { if (e.value) { const s = hide(e.value); if (s !== e.value) e.value = s; } if (e.placeholder) e.placeholder = hide(e.placeholder); }
+    for (const f of d.querySelectorAll('iframe')) { try { if (f.contentDocument) walk(f.contentDocument); } catch (e) {} }
+  };
+  walk(document); return 1;
+})()"""
+
+
+def see(b: Browser, page: dict) -> dict:
+    with b.on(page) as s:
+        return s.js(SEE)
+
+
+def wrong(now: dict, t: dict) -> list[str]:
+    """画面の中身のおかしい所"""
+    flat = re.sub(r"\s+", "", now["text"]) + "".join(re.sub(r"\s+", "", x["name"]) for x in now["buttons"])
+    bad = [f"無い: {w}" for w in t["view"]["has"] if re.sub(r"\s+", "", w) not in flat] if t.get("view") else ["見るもの (view) が決まっていない"]
+    if len(flat) < 20:
+        bad.append(f"ほとんど何も出ていない ({flat!r})")
+    hit = re.search(ERRORS, now["text"])
+    if hit:
+        bad.append(f"エラーの画面: {hit.group(0).strip()!r}")
+    return bad
+
+
+def problems(b: Browser, page: dict, t: dict, seconds: float = 45) -> list[str]:
+    """決まった画面が出るまで待つ。出なければ、おかしい所"""
+    limit, bad = time.monotonic() + seconds, ["見られない"]
+    while True:
+        try:
+            bad = wrong(see(b, b.page("", 5) if page is None else next((p for p in b.pages() if p["id"] == page["id"]), page)), t)
+        except Exception as e:   # noqa: BLE001  画面の切り替わりの途中
+            bad = [f"{type(e).__name__}: {str(e)[:120]}"]
+        if not bad or time.monotonic() > limit:
+            return bad
+        time.sleep(1)
+
+
+def press_one(b: Browser, page: dict, t: dict) -> tuple[bool, str]:
+    """決めたボタンを、本当のマウスの動きで押し、変化を見る"""
+    want, then = t["view"]["press"], t["view"].get("then", "")
+    flat = lambda s: re.sub(r"\s+", "", s)
+    was = see(b, page)
+    hit = [x for x in was["buttons"] if want == "#" + x["id"] or flat(want) == flat(x["name"])] or [x for x in was["buttons"] if flat(want) in flat(x["name"])]
+    if not hit:
+        return False, f"「{want}」が無い"
+    if then and flat(then) in flat(was["text"]):
+        return False, f"押す前から「{then}」が出ている (試験の決め方の間違い)"
+    with b.on(page) as s:
+        for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
+            s.call("Input.dispatchMouseEvent", type=kind, x=hit[0]["x"], y=hit[0]["y"], button="none" if kind == "mouseMoved" else "left", clickCount=0 if kind == "mouseMoved" else 1)
+    now, limit = was, time.monotonic() + 15
+    while time.monotonic() < limit:
+        time.sleep(0.5)
+        try:
+            now = see(b, page)
+        except Exception:   # noqa: BLE001
+            continue
+        changed = flat(then) in flat(now["text"]) + "".join(flat(x["name"]) for x in now["buttons"]) if then else (now["url"], now["marks"], now["text"]) != (was["url"], was["marks"], was["text"])
+        if changed:
+            err = re.search(ERRORS, now["text"])
+            return not err, f"「{want}」→ " + (f"エラーの画面 {err.group(0)!r}" if err else f"「{then or '画面が変わった'}」")
+    return False, f"「{want}」を押しても「{then or '変化'}」が出ない"
+
+
+def picture(b: Browser, page: dict, to: Path) -> None:
+    import base64
+    with b.on(page) as s:
+        s.js(MASK)
+        to.write_bytes(base64.b64decode(s.call("Page.captureScreenshot", format="png")["data"]))
+
+
+def window_picture(h: int, to: Path) -> tuple[bool, str]:
+    """画面に見えているとおりの窓の画像。真っ白 (1色だけ) なら偽"""
+    import ctypes
+    from ctypes import wintypes
+    from PIL import ImageGrab
+    user32.ShowWindow(h, 9)
+    user32.SetWindowPos(h, -1, 0, 0, 0, 0, 0x43)   # いちばん手前・見せる
+    time.sleep(1.5)
+    r = wintypes.RECT()
+    user32.GetWindowRect(h, ctypes.byref(r))
+    im = ImageGrab.grab((max(0, r.left), max(0, r.top), r.right, r.bottom), all_screens=True).convert("RGB")
+    im.save(to)
+    w, hgt = im.size
+    body = im.crop((w // 50, min(60, hgt // 4), w - w // 50, hgt - hgt // 50)).resize((200, 150))
+    colors = sorted((n for n, _ in body.getcolors(30000)), reverse=True)
+    top = colors[0] / (200 * 150)
+    return len(colors) > 12 and top < 0.995, f"色 {len(colors)}・いちばん多い色 {top:.1%}"
+
+
+def view(r: Result, mode: str, b: Browser, page: dict, t: dict, shots: Path, name: str) -> None:
+    bad = problems(b, page, t)
+    page = next((p for p in b.pages() if p["id"] == page["id"]), page)
+    now = see(b, page)
+    if bad:
+        print("   見出し:", " / ".join(dict.fromkeys(x for x in now["heads"] if x))[:700])
+        print("   ボタン:", " / ".join(f"{x['name']}#{x['id']}" for x in now["buttons"][:60]), flush=True)
+    r.ok(f"{mode}: 決まった見出し・ボタンが出ている ({'・'.join(t.get('view', {}).get('has', []))})", not bad, str(bad))
+    picture(b, page, shots / f"{name}_1最初.png")
+    if t.get("view"):
+        ok, note = press_one(b, page, t)
+        r.ok(f"{mode}: ボタンを押すと動く", ok, note)
+        print("   " + note, flush=True)
+        picture(b, page, shots / f"{name}_2押したあと.png")
+
+
+def main() -> int:
+    name, dist, shots, out = sys.argv[1], *(Path(a).resolve() for a in sys.argv[2:5])
+    t = next(t for t in json.loads((Path(__file__).resolve().parent / "tool_list.json").read_text(encoding="utf-8")) if t["name"] == name)
+    shots.mkdir(parents=True, exist_ok=True)
+    r = Result(out)
+    folder = WORK / "tool"
+    zipfile.ZipFile(dist).extractall(folder)
+    exe = min((e for e in folder.rglob("*.exe") if is_contract_exe(e)), key=lambda e: len(e.parts))
+    print(dist.name, exe.name, flush=True)
+    for mode in ["desktop"] + ([] if t["desktop_only"] else ["browser"]):
+        label = "窓の版" if mode == "desktop" else "ブラウザ版"
+        tool = Tool(exe, mode)
+        if not r.ok(f"{label}: 起動", tool.ready, tool.err):
+            end(tool)
+            continue
+        edge = None
+        try:
+            if mode == "browser":
+                edge = Edge(tool.url, True)
+                b, page = edge.b, edge.page
+            else:
+                w = wait_window(tool.pid, 60)
+                r.ok(f"{label}: 窓が出る", w, str(windows(tool.pid)))
+                b = Browser(tool.port)
+                page = b.page("", 20) if b.wait(20) else None
+            if not r.ok(f"{label}: 画面の中を見られる", page):
+                continue
+            view(r, label, b, page, t, shots, label)
+            if mode == "desktop" and w:
+                ok, note = window_picture(wait_window(tool.pid, 5)[0], shots / f"{label}_3窓.png")
+                r.ok(f"{label}: 窓が真っ白でない", ok, note)
+        except Exception as e:   # noqa: BLE001
+            r.ok(f"{label}: 画面の確かめ", False, f"{type(e).__name__}: {e}")
+        finally:
+            if edge:
+                edge.kill()
+            end(tool)
+    shutil.rmtree(WORK, ignore_errors=True)
+    return r.finish()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

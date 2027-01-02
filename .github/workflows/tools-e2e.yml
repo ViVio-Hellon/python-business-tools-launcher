@@ -10,7 +10,6 @@ on:
     paths:
       - "rust/**"
       - "!rust/compat/screen_life.py"
-      - "!rust/compat/cdp.py"
       - "docs/段階D_手順.md"
       - ".github/workflows/tools-e2e.yml"
 
@@ -32,6 +31,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: m
+        env:
+          GH_TOKEN: ${{ github.token }}   # reads the result of each tool's own Actions (public repositories)
         run: |
           set -o pipefail
           python3 rust/compat/tool_dist.py matrix | tee -a "$GITHUB_OUTPUT"
@@ -146,6 +147,41 @@ jobs:
           retention-days: 5
           if-no-files-found: error
 
+  # what is really on the screen: known headings and buttons, one button pressed, pictures kept
+  view:
+    needs: [list, tool]
+    name: view (${{ matrix.tool.name }} ${{ matrix.tool.kind }})
+    if: ${{ !cancelled() && needs.list.result == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.list.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: zip-${{ matrix.tool.name }}-${{ matrix.tool.kind }}
+          path: zip
+      - name: Open the window and the browser version, look at the screen, press a button
+        timeout-minutes: 15
+        run: |
+          python -m pip install -q websocket-client pillow
+          python rust/compat/extract_tools.py zip req
+          Get-ChildItem req -Recurse -Filter requirements.txt | ForEach-Object { python -m pip install -q -r $_.FullName }
+          $z = (Get-ChildItem zip -Filter *.zip)[0].FullName
+          python rust/compat/screen_view.py ${{ matrix.tool.name }} $z shots "$env:RUNNER_TEMP/view.json"
+          if ($LASTEXITCODE -ne 0) { throw "the screen is not right" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screen-${{ matrix.tool.name }}-${{ matrix.tool.kind }}
+          path: shots/
+          retention-days: 30
+
   combine:
     needs: [tool, launcher]
     name: combine (${{ matrix.part }})
@@ -234,6 +270,7 @@ jobs:
       - name: Go through the whole procedure with every tool
         timeout-minutes: 100
         run: |
+          python -m pip install -q websocket-client pillow
           python rust/compat/kit_e2e.py kit info kit/launcher-cli.exe "$env:RUNNER_TEMP/old" "$env:RUNNER_TEMP/site" "$env:RUNNER_TEMP/site.json"
           if ($LASTEXITCODE -ne 0) { throw "site e2e failed" }
       - name: Remove what the test wrote into the kit
@@ -247,7 +284,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [combine, site]
+    needs: [combine, site, view]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:

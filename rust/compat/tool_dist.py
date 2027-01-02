@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -39,6 +40,25 @@ def heads(name: str) -> str | None:
     return None
 
 
+def ci(name: str, refs: str) -> dict[str, str]:
+    """{ブランチ: そのブランチの workflow ごとの最後の結果で、合格でないもの (空なら全部合格)}。公開のリポジトリだけ読める"""
+    def api(path: str) -> dict:
+        p = subprocess.run(["gh", "api", f"repos/{OWNER}/{name}{path}"], capture_output=True, text=True, encoding="utf-8")
+        if p.returncode:
+            raise SystemExit(f"{name}: Actions の結果を読めません: {p.stderr.strip()[:200]}")
+        return json.loads(p.stdout)
+    out = {}
+    for branch in [api("")["default_branch"], *(["rust-only"] if "refs/heads/rust-only\n" in refs else [])]:
+        last: dict[str, dict] = {}
+        for run in api(f"/actions/runs?branch={branch}&per_page=100")["workflow_runs"]:
+            # 新しい順。やり直しで取り消された回は、結果ではない
+            if run["conclusion"] != "cancelled":
+                last.setdefault(run["path"], run)
+        bad = [f"{r['name']} {r['conclusion'] or r['status']} ({r['head_sha'][:7]})" for r in last.values() if r["conclusion"] not in ("success", "skipped")]
+        out[branch] = ", ".join(bad) if last else "結果が無い"
+    return out
+
+
 def matrix(what: str = "kit") -> None:
     """kit: 現場用の一式に入れるもの / life: 裏・最小化・閉じるの試験 (全部) / life-switching: そのうち切り替え中の4本だけ
     / old: 前の版も EXE のツール (通し試験で「いまのツール」として動かす EXE を、その版から作る)"""
@@ -50,6 +70,7 @@ def matrix(what: str = "kit") -> None:
         if what == "life-switching" and not t.get("switching"):
             continue
         refs = heads(t["name"])
+        state = ci(t["name"], refs or "") if "GH_TOKEN" in os.environ and refs else {}
         base = {k: t[k] for k in ("name", "dir", "args", "exe")}
         if refs is None:
             if not t.get("only_rust_only"):
@@ -57,11 +78,13 @@ def matrix(what: str = "kit") -> None:
             # 標準出力は GITHUB_OUTPUT に入るので、知らせは標準エラーへ
             print(f"::warning::{t['label']} ({t['name']}) は非公開で読めないため、この回に入っていません", file=sys.stderr)
             continue
+        for ref, bad in state.items():
+            print(f"{t['name']} {ref}: " + (f"::warning::{bad}" if bad else "そのツールの Actions は全部合格"), file=sys.stderr)
         if what != "kit" and t.get("work_ref") and f"refs/heads/{t['work_ref']}\n" in refs:
             out.append(base | {"ref": t["work_ref"], "kind": "main"})
         elif not t.get("only_rust_only"):
             out.append(base | {"ref": "", "kind": "main"})
-        if "refs/heads/rust-only\n" in refs:
+        if "refs/heads/rust-only\n" in refs and not (what == "kit" and state.get("rust-only")):
             out.append(base | {"ref": "rust-only", "kind": "rust-only"})
     print("matrix=" + json.dumps({"tool": out}))
 
@@ -119,6 +142,13 @@ def version_of(exe: Path) -> str:
     return v or "版なし"
 
 
+def too_old(t: dict, version: str) -> None:
+    """使えないと分かっている版を、一式に入れない"""
+    nums = lambda v: [int(x) for x in re.findall(r"\d+", v)]
+    if t.get("min_version") and nums(version) < nums(t["min_version"]):
+        raise SystemExit(f"{t['name']}: {version} は使わない ({t['min_version']} 以降だけ)")
+
+
 def make(name: str, src: Path, zips: Path, kind: str) -> None:
     t = TOOL[name]
     exe = (src / t["exe"]).resolve()
@@ -132,6 +162,7 @@ def make(name: str, src: Path, zips: Path, kind: str) -> None:
             if py:
                 raise SystemExit(f"{name}: Python を使わない版に Python のファイルが入っています: {py[:5]}")
         version = version_of(exe)
+        too_old(t, version)
         zips.mkdir(parents=True, exist_ok=True)
         target = zips / f"{t['label']}_{version}{'_Pythonなし' if kind == 'rust-only' else ''}.zip"
         commit = subprocess.run(["git", "log", "-1", "--format=%h %cs"], cwd=src, capture_output=True, text=True).stdout.strip()
@@ -150,6 +181,7 @@ def check(folder: Path, info: Path) -> None:
     have = {(i["name"], i["kind"]) for i in infos}
     missing = [t["name"] for t in LIST if not t.get("only_rust_only") and (t["name"], "main") not in have]
     for i in infos:
+        too_old(TOOL[i["name"]], i["version"])
         z = folder / i["zip"]
         if not z.is_file() or zipfile.ZipFile(z).testzip() is not None or len(zipfile.ZipFile(z).namelist()) != i["files"]:
             missing.append(i["zip"])

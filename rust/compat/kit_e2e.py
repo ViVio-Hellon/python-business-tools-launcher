@@ -14,17 +14,32 @@ import sys
 import time
 from pathlib import Path
 
+from cdp import Browser
+from screen_lib import free_port, open_port
+from screen_view import problems
 from swap_lib import BACK, NEW_LAUNCHER, OLD_LAUNCHER, PC, REPO, SPREAD, UNSPREAD, Result, file_hash, make_master, make_share, tree
 
 KIT, INFO, CLI, OLD, WORK, OUT = (Path(a).resolve() for a in sys.argv[1:7])
 LIST = json.loads((Path(__file__).resolve().parent / "tool_list.json").read_text(encoding="utf-8"))
 
 
-def start_stop(p: PC, tool: str) -> tuple[dict, dict, float]:
+def screen(pc: PC, tool: str) -> Browser:
+    """窓の中を見る口を、次に起動する EXE に開ける"""
+    exe = Path(pc.rows()[tool]["start_command"])
+    port = free_port()
+    open_port(exe, port)
+    return Browser(port)
+
+
+def start_stop(p: PC, tool: str, t: dict | None = None) -> tuple:
     """起動 → 起動直後の処理が終わるのを待つ → 止める。止められなければ、あとの試験の邪魔をしないように片付ける (結果は失敗のまま)"""
+    b = screen(p, tool) if t else None
     st = p.call("start", tool, "--timeout", "120")
     if not (st.get("ok") or st.get("still_running")):
-        return st, {}, 0
+        return (st, {}, 0, ["起動しない"]) if t else (st, {}, 0)
+    bad = []
+    if b:
+        bad = problems(b, None, t) if b.wait(20) else ["窓の中を見られない"]
     wait = p.idle(tool)
     st2 = p.call("stop", tool)
     if st2.get("refused") and st.get("contract") == "legacy":
@@ -37,7 +52,7 @@ def start_stop(p: PC, tool: str) -> tuple[dict, dict, float]:
         wait += time.monotonic() - t0
     if not st2.get("stopped"):
         print("   片付け:", p.call("stop", tool, "--force"), flush=True)
-    return st, st2, wait
+    return (st, st2, wait, bad) if t else (st, st2, wait)
 
 
 def main() -> int:
@@ -83,7 +98,8 @@ def main() -> int:
         if code != 0:
             continue
         done.append((rid, name))
-        st, st2, wait = start_stop(p1, rid)
+        st, st2, wait, bad = start_stop(p1, rid, t)
+        r.ok(f"{name}: ランチャーから起動した窓に、そのツールの画面が出ている", not bad, str(bad))
         r.ok(f"{name}: 起動・停止", st.get("ok") and st2.get("stopped"), f"{st} {st2}")
         print(f"   ({time.monotonic() - t0:.0f}秒。起動してから止められるまで {wait:.0f}秒)", flush=True)
     for t in want:
