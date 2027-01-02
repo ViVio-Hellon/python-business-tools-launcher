@@ -51,6 +51,7 @@ SEE = """(() => {
 REACH = """(() => {
   const e = (window.__seen || [])[%d]; if (!e || !e.isConnected) return false;
   e.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+  window.__hit = 0; e.addEventListener('click', () => { window.__hit = 1; }, {capture: true, once: true});
   const r = e.getBoundingClientRect(), top = e.ownerDocument.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
   return !!top && (e.contains(top) || top.contains(e) && top !== e.ownerDocument.body && top !== e.ownerDocument.documentElement);
 })()"""
@@ -151,12 +152,21 @@ def press_one(b: Browser, page: dict, want: str, then: str) -> tuple[bool, str]:
     if not hit:
         return False, f"「{want}」が無い"
     early = bool(then) and there(was)
-    with b.on(page) as s:
-        s.call("Page.enable")
-        for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
-            s.call("Input.dispatchMouseEvent", type=kind, x=hit[0]["x"], y=hit[0]["y"], button="none" if kind == "mouseMoved" else "left", clickCount=0 if kind == "mouseMoved" else 1)
-        s.listen(2)   # 画面を移るときの問い (保存していないものがある) に答える
-        asked = f" (問い {s.asked} に［はい］)" if s.asked else ""
+    for again in range(3):
+        with b.on(page) as s:
+            s.call("Page.enable")
+            for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
+                s.call("Input.dispatchMouseEvent", type=kind, x=hit[0]["x"], y=hit[0]["y"], button="none" if kind == "mouseMoved" else "left", clickCount=0 if kind == "mouseMoved" else 1)
+            s.listen(2)   # 画面を移るときの問い (保存していないものがある) に答える
+            asked = f" (問い {s.asked} に［はい］)" if s.asked else ""
+        try:
+            with b.on(page) as s:
+                lost = s.js("window.__hit") == 0
+        except Exception:   # noqa: BLE001  押して画面が移った・閉じた
+            lost = False
+        if not lost:   # ボタンに届いた。ここから先で変わらなければ、ツールの問題
+            break
+        print(f"   「{want}」: 試験の押す動きがボタンに届かなかった ({again + 1}回目)", flush=True)
     now, limit = was, time.monotonic() + 60
     while time.monotonic() < limit:
         time.sleep(0.5)
