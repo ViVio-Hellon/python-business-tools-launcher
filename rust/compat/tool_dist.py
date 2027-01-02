@@ -54,7 +54,9 @@ def ci(name: str, refs: str) -> dict[str, str]:
             # 新しい順。やり直しで取り消された回は、結果ではない
             if run["conclusion"] != "cancelled":
                 last.setdefault(run["path"], run)
-        bad = [f"{r['name']} {r['conclusion'] or r['status']} ({r['head_sha'][:7]})" for r in last.values() if r["conclusion"] not in ("success", "skipped")]
+        # もう無い workflow (途中で試しただけのもの) の結果は数えない
+        now = {w["path"] for w in api(f"/contents/.github/workflows?ref={branch}")}
+        bad = [f"{r['name']} {r['conclusion'] or r['status']} ({r['head_sha'][:7]})" for r in last.values() if r["path"] in now and r["conclusion"] not in ("success", "skipped")]
         out[branch] = ", ".join(bad) if last else "結果が無い"
     return out
 
@@ -113,6 +115,9 @@ def arrange(t: dict, src: Path, exe: Path, out: Path, kind: str) -> Path:
         # Python を取り除いた版: 配る形を作る道具も変わっている
         names = {p.suffix: p for p in makers}
         maker = "python" if ".py" in names else "ps1" if ".ps1" in names else "node" if ".mjs" in names else "copy"
+        bat = src / "scripts" / "make_dist.bat"
+        if maker == "copy" and bat.is_file() and b"--make-dist" in bat.read_bytes():
+            maker = "self"
     dist = out / "dist"
     if maker == "copy":
         dist.mkdir(parents=True)
@@ -126,6 +131,8 @@ def arrange(t: dict, src: Path, exe: Path, out: Path, kind: str) -> Path:
         run("node", "tools/make_exe_dist.mjs", "--exe", str(exe), "--out", str(dist), "--force", *(["--no-settings"] if "--no-settings" in text else []), cwd=src)
     elif maker == "rne":
         run("node", "package/make.js", str(exe), str(dist), cwd=src)
+    elif maker == "self":   # そのツールの EXE が、配るフォルダーを作る
+        run(str(exe), "--make-dist", "--no-settings", "--out", str(dist), "--exe", str(exe), cwd=src)
     elif maker == "ps1":
         run("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/make_dist.ps1", "-Exe", str(exe), "-Out", str(dist), cwd=src)
     else:

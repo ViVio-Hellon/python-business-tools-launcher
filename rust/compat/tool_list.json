@@ -1,6 +1,7 @@
 [
  {
   "name": "all-lines-graph-analysis",
+  "view": {"has": ["ダッシュボード", "グラフ追加", "データを読み直す", "集計期間"], "press": [["設定", "いまの状態を読み直す"]]},
   "label": "全ライングラフ",
   "app_id": "all-lines-graph-analysis",
   "dir": "src-tauri",
@@ -24,6 +25,7 @@
  },
  {
   "name": "actuals-dashboard",
+  "view": {"has": ["月の集計", "年の集計", "データ更新", "集計用"], "press": [["年の集計", "月別|この年度の実績はまだありません"]]},
   "label": "倉入実績集計",
   "app_id": "actuals-dashboard",
   "dir": ".",
@@ -48,6 +50,7 @@
  },
  {
   "name": "db-viewer",
+  "view": {"has": ["一覧", "権限を確認", "列の設定"], "press": [["2 設定 接続先・パス・この端末", "状態を再確認"]]},
   "label": "DBビューア",
   "app_id": "nlm.db-viewer",
   "dir": "src-tauri",
@@ -64,6 +67,7 @@
  },
  {
   "name": "excel-layout-csv-converter",
+  "view": {"has": ["変換", "機側データ集計", "板集計", "速報"], "press": [["#tab-tally", "機側以外のシートも読む"]]},
   "label": "Excelレイアウト変換",
   "app_id": "nlm.excel-csv-converter",
   "dir": "src-tauri",
@@ -88,6 +92,7 @@
  },
  {
   "name": "Coil-tools",
+  "view": {"has": ["梱包明細", "ペナラベル", "資材計算", "取り込み"], "press": [["#tab-material", "1. ロットと受注"], ["#tab-pena", "チップボールサイズ"]]},
   "label": "コイル梱包ツール",
   "app_id": "nlm.coil-packing-tools",
   "dir": "src-tauri",
@@ -106,6 +111,7 @@
  },
  {
   "name": "python-web-tools",
+  "view": {"has": ["ロット検索", "資材選択", "簡易在庫", "予定ロット"], "press": [["6 選定ログ", "なぜその結果になったか"]]},
   "label": "梱包資材総合ツール",
   "app_id": "nlm.packaging-tool",
   "dir": "src-tauri",
@@ -124,6 +130,7 @@
  },
  {
   "name": "all-tools",
+  "view": {"has": ["日報", "看板", "カレンダー", "点検表", "大設定"], "press": [["#tab-calendar", "翌月"], ["#tab-kanban", "表示できるラインがありません|更新"], ["#tab-inspection", "点検表フォルダ"], ["#tab-nippou", ""], ["#tab-settings", "タブ表示権限"]]},
   "label": "日報複合ツール",
   "app_id": "nlm.all-tools",
   "dir": "src-tauri",
@@ -142,6 +149,7 @@
  },
  {
   "name": "RNEConverter",
+  "view": {"has": ["実行前の確認", "入力と出力", "履歴", "データ確認"], "press": [["#tab-history", "実行の履歴"]]},
   "label": "RNEコンバーター",
   "app_id": "RNEConverter",
   "dir": ".",
@@ -159,6 +167,7 @@
  },
  {
   "name": "Display-file-list",
+  "view": {"has": ["ファイル名一覧取得", "ファイル名取得", "全角→半角"], "press": [["#tab-rename", "ファイル名変換"]]},
   "label": "ファイル名一覧取得",
   "app_id": "nlm.file-list-tool",
   "dir": ".",
@@ -175,6 +184,7 @@
  },
  {
   "name": "photo-cleaner",
+  "view": {"has": ["印刷", "変換・修正", "重複削除・GPS/EXIF削除"], "press": [["エラーの記録（なぜなぜ）", "なぜなぜを保存"]]},
   "label": "写真整理",
   "app_id": "photo-cleaner",
   "dir": ".",
@@ -192,6 +202,7 @@
  },
  {
   "name": "Distortion-Analysis",
+  "view": {"has": ["ロット・板", "歪・板厚", "GOT補正", "校正記録"], "press": [["校正記録", "判定Only"]]},
   "min_version": "1.5.8",
   "label": "AIM検査データ",
   "app_id": "nlm.aim-inspection",
@@ -213,6 +224,7 @@
  },
  {
   "name": "Ainputcollect",
+  "view": {"has": ["取込", "端末ごと", "ロット履歴", "格納シート"], "press": [["ロット履歴", "ロットNOを入れて「探す」を押すと"]]},
   "label": "Ainput収集",
   "app_id": "nlm.ainput-collect",
   "dir": "src-tauri",
@@ -230,6 +242,7 @@
  },
  {
   "name": "Coil_Packaging-Specifications",
+  "view": {"has": ["包装仕様表示", "マスタ整備", "納入先一覧"], "press": [["マスタ整備", "包装仕様表示で使うデータの場所"]], "close": "OK"},
   "label": "コイル包装仕様",
   "app_id": "CoilPackagingSpec",
   "dir": "src-tauri",
@@ -251,6 +264,7 @@
  },
  {
   "name": "excel-format-converter",
+  "view": {"has": ["書式変換", "旧書式ブック", "転記データ選択", "転記実行"], "press": [["2 設定", "状態を再確認"]]},
   "label": "作業標準書書式変換",
   "app_id": "nlm.excel-format-converter",
   "dir": "src-tauri",
@@ -267,6 +281,7 @@
  },
  {
   "name": "run-run-panic",
+  "view": {"has": ["DODGE", "GAME START", "PACKING LINE", "制限時間"], "press": [["#line-button", "止まった工程をクリック："]]},
   "label": "ドッジカオス",
   "app_id": "dodge-chaos",
   "dir": ".",

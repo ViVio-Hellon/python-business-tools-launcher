@@ -5,7 +5,7 @@
 起動・停止だけでは、窓に「Forbidden」と出ているだけのツールを見落とす。次を全部見る:
   * そのツールの決まった見出し・ボタン (tool_list.json の view.has) が出ている
   * 「Forbidden」「Not Found」や、真っ白な画面でない
-  * 画面のボタンを1つ (view.press) 本当に押すと、決まった変化 (view.then) がある
+  * 画面のボタン (view.press の [ボタン, 押したあとに出る文] の順) を本当に押すと、決まった画面に変わる
 画像は、共有のサーバー名を伏せてから撮る (このリポジトリは公開)。
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ from contract_exe import is_contract_exe
 from screen_lib import WORK, Edge, Tool, end, user32, wait_window, windows
 from swap_lib import Result
 
-ERRORS = r"(?im)^\W*((\d{3}\s*)?(forbidden|not found|unauthorized|bad request|internal server error|bad gateway|service unavailable)\b|.{0,40}(アクセスできません|接続できませんでした|ページが見つかりません)|ERR_[A-Z_]+|.{0,30}(can.t be reached|refused to connect))"
+ERRORS = r"(?im)^\W*((\d{3}\s*)?(forbidden|not found|unauthorized|bad request|internal server error|bad gateway|service unavailable)\b|.{0,40}(このサイトにアクセスできません|このページに(到達|アクセス)できません|ページが見つかりません)|ERR_[A-Z_]+|.{0,30}(can.t be reached|refused to connect))"
 
 # 画面に見えている文 (窓の中の小さな画面も)。ボタンは、文・名前・場所
 SEE = """(() => {
@@ -55,9 +55,36 @@ MASK = """(() => {
 })()"""
 
 
+# 窓の中の小さな画面 (別のポート・別の名前のものは、親の画面からは中が見えない)
+TEXT = "innerWidth > 1 && document.body ? document.body.innerText : ''"
+
+
+def inner(b: Browser, page: dict, text: str) -> list:
+    """窓の中の小さな画面の全部で text を動かす"""
+    out = []
+    with b.on(page) as s:
+        def kids(t: dict):
+            for c in t.get("childFrames", []):
+                yield c["frame"]["id"]
+                yield from kids(c)
+        for f in kids(s.call("Page.getFrameTree")["frameTree"]):
+            try:
+                world = s.call("Page.createIsolatedWorld", frameId=f)["executionContextId"]
+                out.append(s.call("Runtime.evaluate", expression=text, contextId=world, returnByValue=True)["result"].get("value"))
+            except RuntimeError:   # 別のプロセスの画面 (下で見る)・切り替わりの途中
+                continue
+    for f in b.get("/json/list"):
+        if f.get("type") == "iframe" and f.get("webSocketDebuggerUrl"):
+            with b.on(f) as s:
+                out.append(s.js(text))
+    return out
+
+
 def see(b: Browser, page: dict) -> dict:
     with b.on(page) as s:
-        return s.js(SEE)
+        now = s.js(SEE)
+    now["text"] += "".join("\n" + x for x in inner(b, page, TEXT) if x)
+    return now
 
 
 def wrong(now: dict, t: dict) -> list[str]:
@@ -85,37 +112,40 @@ def problems(b: Browser, page: dict, t: dict, seconds: float = 45) -> list[str]:
         time.sleep(1)
 
 
-def press_one(b: Browser, page: dict, t: dict) -> tuple[bool, str]:
-    """決めたボタンを、本当のマウスの動きで押し、変化を見る"""
-    want, then = t["view"]["press"], t["view"].get("then", "")
+def press_one(b: Browser, page: dict, want: str, then: str) -> tuple[bool, str]:
+    """決めたボタンを、本当のマウスの動きで押し、変化を見る。then は出るはずの文 (| はどれか1つ)。空なら、画面のどこかが変わること"""
     flat = lambda s: re.sub(r"\s+", "", s)
+    there = lambda now: any(flat(w) in flat(now["text"]) for w in then.split("|"))
     was = see(b, page)
     hit = [x for x in was["buttons"] if want == "#" + x["id"] or flat(want) == flat(x["name"])] or [x for x in was["buttons"] if flat(want) in flat(x["name"])]
     if not hit:
         return False, f"「{want}」が無い"
-    if then and flat(then) in flat(was["text"]):
+    if then and there(was):
         return False, f"押す前から「{then}」が出ている (試験の決め方の間違い)"
     with b.on(page) as s:
         for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
             s.call("Input.dispatchMouseEvent", type=kind, x=hit[0]["x"], y=hit[0]["y"], button="none" if kind == "mouseMoved" else "left", clickCount=0 if kind == "mouseMoved" else 1)
-    now, limit = was, time.monotonic() + 15
+    now, limit = was, time.monotonic() + 60
     while time.monotonic() < limit:
         time.sleep(0.5)
         try:
             now = see(b, page)
-        except Exception:   # noqa: BLE001
+        except Exception:   # noqa: BLE001  画面の切り替わりの途中
             continue
-        changed = flat(then) in flat(now["text"]) + "".join(flat(x["name"]) for x in now["buttons"]) if then else (now["url"], now["marks"], now["text"]) != (was["url"], was["marks"], was["text"])
-        if changed:
-            err = re.search(ERRORS, now["text"])
-            return not err, f"「{want}」→ " + (f"エラーの画面 {err.group(0)!r}" if err else f"「{then or '画面が変わった'}」")
-    return False, f"「{want}」を押しても「{then or '変化'}」が出ない"
+        if there(now) if then else (now["url"], now["marks"], now["text"]) != (was["url"], was["marks"], was["text"]):
+            time.sleep(2)
+            err = re.search(ERRORS, see(b, page)["text"])
+            return not err, f"「{want}」→ " + (f"エラーの画面 {err.group(0).strip()!r}" if err else f"「{then or '画面が変わった'}」")
+    err = re.search(ERRORS, now["text"])
+    return False, f"「{want}」を押しても「{then or '変化'}」が出ない" + (f" (エラーの画面 {err.group(0).strip()!r})" if err else "") + f" 見出し: {' / '.join(dict.fromkeys(x for x in now['heads'] if x))[:300]}"
 
 
 def picture(b: Browser, page: dict, to: Path) -> None:
     import base64
     with b.on(page) as s:
         s.js(MASK)
+    inner(b, page, MASK)
+    with b.on(page) as s:
         to.write_bytes(base64.b64decode(s.call("Page.captureScreenshot", format="png")["data"]))
 
 
@@ -147,11 +177,15 @@ def view(r: Result, mode: str, b: Browser, page: dict, t: dict, shots: Path, nam
         print("   ボタン:", " / ".join(f"{x['name']}#{x['id']}" for x in now["buttons"][:60]), flush=True)
     r.ok(f"{mode}: 決まった見出し・ボタンが出ている ({'・'.join(t.get('view', {}).get('has', []))})", not bad, str(bad))
     picture(b, page, shots / f"{name}_1最初.png")
-    if t.get("view"):
-        ok, note = press_one(b, page, t)
-        r.ok(f"{mode}: ボタンを押すと動く", ok, note)
+    v = t.get("view", {})
+    if v.get("close") and any(x["name"] == v["close"] for x in now["buttons"]):
+        ok, note = press_one(b, page, v["close"], "")
+        r.ok(f"{mode}: 最初に出る知らせを閉じられる", ok, note)
+    for n, (want, then) in enumerate(v.get("press", []), 2):
+        ok, note = press_one(b, page, want, then)
+        r.ok(f"{mode}: 「{want}」を押すと動く", ok, note)
         print("   " + note, flush=True)
-        picture(b, page, shots / f"{name}_2押したあと.png")
+        picture(b, page, shots / f"{name}_{n}押したあと.png")
 
 
 def main() -> int:
@@ -183,7 +217,7 @@ def main() -> int:
                 continue
             view(r, label, b, page, t, shots, label)
             if mode == "desktop" and w:
-                ok, note = window_picture(wait_window(tool.pid, 5)[0], shots / f"{label}_3窓.png")
+                ok, note = window_picture(wait_window(tool.pid, 5)[0], shots / f"{label}_9窓.png")
                 r.ok(f"{label}: 窓が真っ白でない", ok, note)
         except Exception as e:   # noqa: BLE001
             r.ok(f"{label}: 画面の確かめ", False, f"{type(e).__name__}: {e}")
