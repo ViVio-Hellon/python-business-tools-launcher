@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 import zipfile
@@ -31,19 +32,27 @@ ERRORS = r"(?im)^\W*((\d{3}\s*)?(forbidden|not found|unauthorized|bad request|in
 # 画面に見えている文 (窓の中の小さな画面も)。ボタンは、文・名前・場所
 SEE = """(() => {
   const shown = e => { const r = e.getBoundingClientRect(), c = e.ownerDocument.defaultView.getComputedStyle(e); return r.width > 1 && r.height > 1 && c.visibility !== 'hidden' && c.display !== 'none' && +c.opacity > 0; };
-  const out = {text: '', url: '', buttons: [], heads: [], marks: ''};
+  const out = {text: '', url: '', buttons: [], heads: [], marks: ''}, seen = window.__seen = [];
   const walk = (d, x, y) => {
     out.text += '\\n' + (d.body ? d.body.innerText : ''); out.url += ' ' + d.location.href;
     for (const e of d.querySelectorAll('h1,h2,h3,legend,th,label')) if (shown(e)) out.heads.push(e.innerText.trim().slice(0, 40));
     for (const e of d.querySelectorAll('button,a,summary,[role=button],[role=tab],input[type=button],input[type=submit]')) {
       if (!shown(e) || e.disabled) continue;
       const r = e.getBoundingClientRect();
+      seen.push(e);
       out.buttons.push({name: (e.innerText || e.value || e.title || e.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ').slice(0, 60), id: e.id, x: x + r.left + r.width / 2, y: y + r.top + r.height / 2});
       out.marks += e.className + (e.getAttribute('aria-selected') || '') + (e.getAttribute('aria-expanded') || '') + '|';
     }
     for (const f of d.querySelectorAll('iframe')) { try { const r = f.getBoundingClientRect(); if (shown(f) && f.contentDocument) walk(f.contentDocument, x + r.left, y + r.top); } catch (e) {} }
   };
   walk(document, 0, 0); return out;
+})()"""
+# 見える所まで動かす (狭い窓で、並びの外にあるボタン)。押す場所がほかのものに隠れていれば偽
+REACH = """(() => {
+  const e = (window.__seen || [])[%d]; if (!e || !e.isConnected) return false;
+  e.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+  const r = e.getBoundingClientRect(), top = e.ownerDocument.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return !!top && (e.contains(top) || top.contains(e) && top !== e.ownerDocument.body && top !== e.ownerDocument.documentElement);
 })()"""
 # 共有のサーバー名・利用者のフォルダー名を伏せる
 MASK = """(() => {
@@ -124,8 +133,21 @@ def press_one(b: Browser, page: dict, want: str, then: str) -> tuple[bool, str]:
     隠れたタブの中身も文に数えるので、押す前から then があるときは、選ばれているタブ (ボタンの形) か場所も変わること"""
     flat = lambda s: re.sub(r"\s+", "", s)
     there = lambda now: any(flat(w) in flat(now["text"]) for w in then.split("|"))
-    was = see(b, page)
-    hit = [x for x in was["buttons"] if want == "#" + x["id"] or flat(want) == flat(x["name"])] or [x for x in was["buttons"] if flat(want) in flat(x["name"])]
+    find = lambda now: [n for n, x in enumerate(now["buttons"]) if want == "#" + x["id"] or flat(want) == flat(x["name"])] or [n for n, x in enumerate(now["buttons"]) if flat(want) in flat(x["name"])]
+    clear, limit = False, time.monotonic() + 10
+    while not clear:
+        was = see(b, page)
+        hit = find(was)
+        if not hit:
+            return False, f"「{want}」が無い"
+        with b.on(page) as s:
+            clear = s.js(REACH % hit[0])
+        if not clear:
+            if time.monotonic() > limit:
+                return False, f"「{want}」は、ほかのものに隠れていて押せない"
+            time.sleep(0.5)
+    was = see(b, page)   # 動かしたあとの場所
+    hit = [was["buttons"][n] for n in find(was)]
     if not hit:
         return False, f"「{want}」が無い"
     early = bool(then) and there(was)
@@ -202,6 +224,30 @@ def view(r: Result, mode: str, b: Browser, page: dict, t: dict, shots: Path, nam
         picture(b, more[0] if more else page, shots / f"{name}_{n}押したあと.png")
 
 
+def file_version(exe: Path) -> str:
+    return subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-Item -LiteralPath $env:VIEW_EXE).VersionInfo.FileVersion"],
+                          env=dict(os.environ, VIEW_EXE=str(exe)), capture_output=True, text=True).stdout.strip()
+
+
+def stop_at_once(exe: Path, mode: str, label: str) -> None:
+    """準備ができた知らせの直後に止める。処理中で断るのは契約どおりなので、失敗にはせず、止まるまでの秒を記録する"""
+    tool = Tool(exe, mode)
+    try:
+        t, first = time.monotonic(), None
+        while time.monotonic() - t < 90:
+            code, text = tool.stop()
+            first = first or (code, text)
+            if code == 0:
+                break
+            time.sleep(1)
+        print(f"   記録 {label}: 起動直後の停止 {'すぐ止まった' if first[0] == 0 else f'断られた {first}'}・{time.monotonic() - t:.0f} 秒で{'止まった' if code == 0 else '止まらない'}・"
+              f"版 {tool.ready.get('version')}・EXE の版 {file_version(exe)}", flush=True)
+    except Exception as e:   # noqa: BLE001  記録だけ
+        print(f"   記録 {label}: 測れない {type(e).__name__}: {e}", flush=True)
+    finally:
+        end(tool)
+
+
 def show(shots: Path) -> None:
     """画像を小さくして、ログにも出す (落とさなくても、あとから確かめられるように)"""
     from PIL import Image
@@ -251,6 +297,7 @@ def main() -> int:
             if edge:
                 edge.kill()
             end(tool)
+        stop_at_once(exe, mode, label)
     if os.environ.get("SHOW_PICTURES") == "true" or not all(r.items.values()):
         show(shots)
     shutil.rmtree(WORK, ignore_errors=True)
