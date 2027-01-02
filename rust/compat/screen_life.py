@@ -31,7 +31,7 @@ NAME, DIST, SRC, OUT = sys.argv[1], Path(sys.argv[2]).resolve(), Path(sys.argv[3
 MIN = float(sys.argv[sys.argv.index("--minutes") + 1]) if "--minutes" in sys.argv else 5.0
 T = next(t for t in json.loads((Path(__file__).resolve().parent / "tool_list.json").read_text(encoding="utf-8")) if t["name"] == NAME)
 # ソースに書いてある「裏の画面を待つ長さ」
-HIDDEN = {"12時間": r"(HIDDEN|BACK|silent_client_hold|hidden)\w*.*?(12 \* 60 \* 60|12(\.0)? \* 3600|43_?200)", "7日": r"HIDDEN\w*.*?(7 \* 24 \* 3600|7 \* 24 \* 60 \* 60|604_?800)",
+HIDDEN = {"12時間": r"(HIDDEN|BACK|silent_client_hold|hidden)\w*.*?(12 \* 60 \* 60|12(\.0)? \* 3600|43_?200)", "7日": r"HIDDEN\w*.*?(7(\.0)? \* 24(\.0)? \* 3600|7 \* 24 \* 60 \* 60|604_?800)",
           "なし": r"(\.hidden \|\| |if \w+\.hidden|not \w+\.hidden|\.hidden or |SILENT_SEC)"}
 
 
@@ -57,7 +57,13 @@ def browser_modes(r: Result, exe: Path) -> None:
     usable(r, "ブラウザ版: 最小化から戻して、そのまま使える", e.b, t.url, before)
     # 3 閉じる (×)
     h = wait_window(e.p.pid, 10)
-    user32.PostMessageW(h[0], 0x0010, 0, 0) if h else e.kill()
+    with e.b.on(e.b.page(t.url, 10)) as s:
+        # 保存していないものがあるツールは「このサイトを離れますか」と聞く。利用者と同じに［離れる］と答える
+        s.call("Page.enable")
+        user32.PostMessageW(h[0], 0x0010, 0, 0) if h else e.kill()
+        s.listen(5)
+        if s.asked:
+            print("   閉じるときの問い:", s.asked, flush=True)
     limit = T["life"]["close_exit"]   # ツールが決めている秒 (ソース・設定の値)
     if limit <= 300:
         sec = t.gone(limit + 45)

@@ -25,7 +25,7 @@
  },
  {
   "name": "actuals-dashboard",
-  "view": {"has": ["月の集計", "年の集計", "データ更新", "集計用"], "press": [["年の集計", "月別|この年度の実績はまだありません"]]},
+  "view": {"has": ["月の集計", "年の集計", "データ更新", "集計用"], "press": [["年の集計", "年度の合計"]]},
   "label": "倉入実績集計",
   "app_id": "actuals-dashboard",
   "dir": ".",
@@ -67,7 +67,7 @@
  },
  {
   "name": "excel-layout-csv-converter",
-  "view": {"has": ["変換", "機側データ集計", "板集計", "速報"], "press": [["#tab-tally", "機側以外のシートも読む"]]},
+  "view": {"has": ["変換", "機側データ集計", "板集計", "速報"], "press": [["#tab-tally", "機側以外のシートも読む"]], "home": "#tab-plate"},
   "label": "Excelレイアウト変換",
   "app_id": "nlm.excel-csv-converter",
   "dir": "src-tauri",
@@ -167,7 +167,7 @@
  },
  {
   "name": "Display-file-list",
-  "view": {"has": ["ファイル名一覧取得", "ファイル名取得", "全角→半角"], "press": [["#tab-rename", "ファイル名変換"]]},
+  "view": {"has": ["ファイル名一覧取得", "ファイル名取得", "全角→半角"], "press": [["#tab-rename", "全角数字 → 半角数字"]]},
   "label": "ファイル名一覧取得",
   "app_id": "nlm.file-list-tool",
   "dir": ".",
@@ -242,7 +242,7 @@
  },
  {
   "name": "Coil_Packaging-Specifications",
-  "view": {"has": ["包装仕様表示", "マスタ整備", "納入先一覧"], "press": [["マスタ整備", "包装仕様表示で使うデータの場所"]], "close": "OK"},
+  "view": {"has": ["包装仕様表示", "マスタ整備", "納入先一覧"], "press": [["マスタ整備", "包装仕様表示で使うデータの場所"]], "close": "OK", "home": "包装仕様表示"},
   "label": "コイル包装仕様",
   "app_id": "CoilPackagingSpec",
   "dir": "src-tauri",

@@ -10,7 +10,10 @@
 """
 from __future__ import annotations
 
+import base64
+import io
 import json
+import os
 import re
 import shutil
 import sys
@@ -84,6 +87,10 @@ def see(b: Browser, page: dict) -> dict:
     with b.on(page) as s:
         now = s.js(SEE)
     now["text"] += "".join("\n" + x for x in inner(b, page, TEXT) if x)
+    for p in b.pages():   # そのツールが開いた別の窓
+        if p["id"] != page["id"]:
+            with b.on(p) as s:
+                now["text"] += "\n" + (s.js(TEXT) or "")
     return now
 
 
@@ -113,18 +120,21 @@ def problems(b: Browser, page: dict, t: dict, seconds: float = 45) -> list[str]:
 
 
 def press_one(b: Browser, page: dict, want: str, then: str) -> tuple[bool, str]:
-    """決めたボタンを、本当のマウスの動きで押し、変化を見る。then は出るはずの文 (| はどれか1つ)。空なら、画面のどこかが変わること"""
+    """決めたボタンを、本当のマウスの動きで押し、変化を見る。then は出るはずの文 (| はどれか1つ)。空なら、画面のどこかが変わること。
+    隠れたタブの中身も文に数えるので、押す前から then があるときは、選ばれているタブ (ボタンの形) か場所も変わること"""
     flat = lambda s: re.sub(r"\s+", "", s)
     there = lambda now: any(flat(w) in flat(now["text"]) for w in then.split("|"))
     was = see(b, page)
     hit = [x for x in was["buttons"] if want == "#" + x["id"] or flat(want) == flat(x["name"])] or [x for x in was["buttons"] if flat(want) in flat(x["name"])]
     if not hit:
         return False, f"「{want}」が無い"
-    if then and there(was):
-        return False, f"押す前から「{then}」が出ている (試験の決め方の間違い)"
+    early = bool(then) and there(was)
     with b.on(page) as s:
+        s.call("Page.enable")
         for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
             s.call("Input.dispatchMouseEvent", type=kind, x=hit[0]["x"], y=hit[0]["y"], button="none" if kind == "mouseMoved" else "left", clickCount=0 if kind == "mouseMoved" else 1)
+        s.listen(2)   # 画面を移るときの問い (保存していないものがある) に答える
+        asked = f" (問い {s.asked} に［はい］)" if s.asked else ""
     now, limit = was, time.monotonic() + 60
     while time.monotonic() < limit:
         time.sleep(0.5)
@@ -132,16 +142,15 @@ def press_one(b: Browser, page: dict, want: str, then: str) -> tuple[bool, str]:
             now = see(b, page)
         except Exception:   # noqa: BLE001  画面の切り替わりの途中
             continue
-        if there(now) if then else (now["url"], now["marks"], now["text"]) != (was["url"], was["marks"], was["text"]):
+        if there(now) and (not early or (now["url"], now["marks"]) != (was["url"], was["marks"])) if then else (now["url"], now["marks"], now["text"]) != (was["url"], was["marks"], was["text"]):
             time.sleep(2)
             err = re.search(ERRORS, see(b, page)["text"])
-            return not err, f"「{want}」→ " + (f"エラーの画面 {err.group(0).strip()!r}" if err else f"「{then or '画面が変わった'}」")
+            return not err, f"「{want}」→ " + (f"エラーの画面 {err.group(0).strip()!r}" if err else f"「{then or '画面が変わった'}」") + asked
     err = re.search(ERRORS, now["text"])
     return False, f"「{want}」を押しても「{then or '変化'}」が出ない" + (f" (エラーの画面 {err.group(0).strip()!r})" if err else "") + f" 見出し: {' / '.join(dict.fromkeys(x for x in now['heads'] if x))[:300]}"
 
 
 def picture(b: Browser, page: dict, to: Path) -> None:
-    import base64
     with b.on(page) as s:
         s.js(MASK)
     inner(b, page, MASK)
@@ -178,6 +187,10 @@ def view(r: Result, mode: str, b: Browser, page: dict, t: dict, shots: Path, nam
     r.ok(f"{mode}: 決まった見出し・ボタンが出ている ({'・'.join(t.get('view', {}).get('has', []))})", not bad, str(bad))
     picture(b, page, shots / f"{name}_1最初.png")
     v = t.get("view", {})
+    first = v.get("press", [["", ""]])[0]
+    if v.get("home") and first[1] and re.sub(r"\s+", "", first[1]) in re.sub(r"\s+", "", now["text"]):
+        # 前に開いていた画面を覚えているツール。はじめの画面に戻してから押す
+        print("   はじめの画面に戻す:", press_one(b, page, v["home"], "")[1], flush=True)
     if v.get("close") and any(x["name"] == v["close"] for x in now["buttons"]):
         ok, note = press_one(b, page, v["close"], "")
         r.ok(f"{mode}: 最初に出る知らせを閉じられる", ok, note)
@@ -185,7 +198,20 @@ def view(r: Result, mode: str, b: Browser, page: dict, t: dict, shots: Path, nam
         ok, note = press_one(b, page, want, then)
         r.ok(f"{mode}: 「{want}」を押すと動く", ok, note)
         print("   " + note, flush=True)
-        picture(b, page, shots / f"{name}_{n}押したあと.png")
+        more = [p for p in b.pages() if p["id"] != page["id"]]
+        picture(b, more[0] if more else page, shots / f"{name}_{n}押したあと.png")
+
+
+def show(shots: Path) -> None:
+    """画像を小さくして、ログにも出す (落とさなくても、あとから確かめられるように)"""
+    from PIL import Image
+    for p in sorted(shots.glob("*.png")):
+        im, mem = Image.open(p).convert("RGB"), io.BytesIO()
+        im.thumbnail((900, 700))
+        im.save(mem, "JPEG", quality=40)
+        text = base64.b64encode(mem.getvalue()).decode()
+        for i in range(0, len(text), 8000):
+            print(f"PIC {p.stem} {text[i:i + 8000]}", flush=True)
 
 
 def main() -> int:
@@ -225,6 +251,8 @@ def main() -> int:
             if edge:
                 edge.kill()
             end(tool)
+    if os.environ.get("SHOW_PICTURES") == "true" or not all(r.items.values()):
+        show(shots)
     shutil.rmtree(WORK, ignore_errors=True)
     return r.finish()
 

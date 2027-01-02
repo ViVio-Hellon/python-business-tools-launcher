@@ -15,16 +15,36 @@ class Session:
     def __init__(self, url: str) -> None:
         self.ws = websocket.create_connection(url, timeout=20, suppress_origin=True)
         self.n = 0
+        self.asked: list[str] = []   # 「このサイトを離れますか」などの問い (Page.enable のあとだけ)。利用者が［はい］を押すのと同じに答える
 
     def call(self, method: str, **params) -> dict:
         self.n += 1
         self.ws.send(json.dumps({"id": self.n, "method": method, "params": params}))
         while True:
             m = json.loads(self.ws.recv())
+            self._answer(m)
             if m.get("id") == self.n:
                 if "error" in m:
                     raise RuntimeError(f"{method}: {m['error']}")
                 return m.get("result", {})
+
+    def _answer(self, m: dict) -> None:
+        if m.get("method") == "Page.javascriptDialogOpening":
+            self.asked.append(m["params"].get("type", ""))
+            self.ws.send(json.dumps({"id": 10**6 + len(self.asked), "method": "Page.handleJavaScriptDialog", "params": {"accept": True}}))
+
+    def listen(self, seconds: float) -> None:
+        """しばらく問いを待って答える (押した・閉じた直後)。画面が無くなったら終わり"""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.ws.settimeout(max(0.1, end - time.monotonic()))
+            try:
+                self._answer(json.loads(self.ws.recv()))
+            except websocket.WebSocketTimeoutException:
+                break
+            except (websocket.WebSocketException, OSError, ValueError):
+                return
+        self.ws.settimeout(20)
 
     def js(self, text: str):
         for left in (2, 1, 0):

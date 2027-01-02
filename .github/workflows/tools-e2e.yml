@@ -5,6 +5,10 @@ name: tools-e2e
 # Python launcher, and make one kit for the site: launcher + bat files + all tool zips. The kit is published only when everything passes.
 on:
   workflow_dispatch:
+    inputs:
+      pictures:
+        description: "true = put small copies of the screen pictures into the log of each view job"
+        default: "false"
   push:
     branches: [claude/web-app-foundation-spec-mtk7zk]
     paths:
@@ -167,6 +171,8 @@ jobs:
           name: zip-${{ matrix.tool.name }}-${{ matrix.tool.kind }}
           path: zip
       - name: Open the window and the browser version, look at the screen, press a button
+        env:
+          SHOW_PICTURES: ${{ inputs.pictures }}
         timeout-minutes: 15
         run: |
           python -m pip install -q websocket-client pillow
